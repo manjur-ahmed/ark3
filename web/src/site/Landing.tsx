@@ -323,10 +323,22 @@ function Features() {
 /* ------------------------------------------------------------------ */
 
 const PILLARS = [
-  { title: 'No marketplace.', body: 'We don’t sell API access or list providers. ark3 only routes between subscriptions you already hold.' },
-  { title: 'Your keys only.', body: 'Every request runs on your own credentials and your own plan. Upstream bills stay between you and the provider.' },
-  { title: 'Valid, not just 200.', body: 'A response has to be the right item with the right fields. Anything else counts as a failure, and we move on.' },
-  { title: 'No surprises.', body: 'Strict attempt limits, deadlines and spend caps. Every attempt and its possible cost is logged where you can see it.' },
+  {
+    title: 'Your key (BYOK)',
+    body: 'Connect the marketplace accounts you already pay for. Every request runs on your own key and plan, your billing stays with the provider, and we never resell access.',
+  },
+  {
+    title: 'Automate Incident Responses',
+    body: 'When an API breaks, ark3 spots it, switches to a tested backup and logs what happened. Our AI maps any replacement API for you, so there’s no additional engineering required.',
+  },
+  {
+    title: 'Multi-platform integration',
+    body: 'Bring every marketplace account into one place and ark3 routes each request to the best API available across them. RapidAPI today, with Datalayer and Zyla on the way.',
+  },
+  {
+    title: 'Stable endpoints',
+    body: 'One URL per function that never changes, running on proven AWS infrastructure your team already knows and trusts, built to stay up when providers don’t.',
+  },
 ]
 
 function About() {
