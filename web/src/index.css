@@ -1,7 +1,9 @@
 @import 'tailwindcss';
 
-/* Semantic tokens; dark mode redefines them rather than flipping utilities. */
-@theme {
+/* Semantic tokens; dark mode redefines them rather than flipping utilities.
+   `inline` makes utilities read var(--surface) etc. where they're used, so a
+   scoped override (.theme-site) actually reaches them. */
+@theme inline {
   --font-sans: 'Inter', ui-sans-serif, system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
@@ -56,6 +58,59 @@
     --bad: #ef6b6a;
     --series-1: #3987e5;
     color-scheme: dark;
+  }
+}
+
+/* The public site is always dark navy + blue, whatever the OS theme. The
+   dashboard keeps following the system preference. */
+.theme-site {
+  --bg: #060912;
+  --surface: #0c1220;
+  --surface-2: #121a2c;
+  --line: #1e2a42;
+  --ink: #eef2fa;
+  --ink-2: #b4bfd6;
+  --ink-3: #7d8aa6;
+  --accent: #4d94ff;
+  --accent-ink: #04101f;
+  --accent-soft: #10213f;
+  --good: #3ccf7a;
+  --warn: #f5b84a;
+  --bad: #ff6b6b;
+  --series-1: #4d94ff;
+  color-scheme: dark;
+  background: var(--bg);
+  color: var(--ink);
+}
+.font-display {
+  font-family: 'Instrument Serif', ui-serif, Georgia, serif;
+  font-weight: 400;
+  letter-spacing: -0.01em;
+}
+/* Faint blue specks behind hero sections. */
+.specks {
+  background-image:
+    radial-gradient(circle at 12% 18%, rgb(77 148 255 / 0.55) 0 1.5px, transparent 2px),
+    radial-gradient(circle at 82% 26%, rgb(77 148 255 / 0.45) 0 1.5px, transparent 2px),
+    radial-gradient(circle at 68% 72%, rgb(77 148 255 / 0.35) 0 1.5px, transparent 2px),
+    radial-gradient(circle at 24% 80%, rgb(77 148 255 / 0.4) 0 1.5px, transparent 2px),
+    radial-gradient(circle at 92% 64%, rgb(77 148 255 / 0.3) 0 1.5px, transparent 2px);
+}
+@keyframes pulse-dot {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+.pulse-dot {
+  animation: pulse-dot 2.4s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pulse-dot {
+    animation: none;
   }
 }
 

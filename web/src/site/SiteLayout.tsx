@@ -34,24 +34,28 @@ export function SiteLayout() {
   }, [location.pathname])
 
   const cta = me ? (
-    <Link to="/app" className="rounded-md bg-accent px-3 py-2 text-sm font-medium text-accent-ink hover:opacity-90">
+    <Link to="/app" className="rounded-full border border-line bg-surface-2 px-4 py-1.5 text-sm font-medium hover:border-accent/60">
       Dashboard
     </Link>
   ) : (
-    <>
-      <Link to="/signin" className="rounded-md px-3 py-2 text-sm font-medium text-ink-2 hover:text-ink">
-        Sign in
-      </Link>
-      <Link to={DASHBOARD_ENABLED ? '/signup' : '/signin'} className="rounded-md bg-accent px-3 py-2 text-sm font-medium text-accent-ink hover:opacity-90">
-        {DASHBOARD_ENABLED ? 'Get started' : 'Join the beta'}
-      </Link>
-    </>
+    <Link to="/signin" className="rounded-full border border-line bg-surface-2 px-4 py-1.5 text-sm font-medium hover:border-accent/60">
+      {DASHBOARD_ENABLED ? 'Sign in' : 'Login'}
+    </Link>
   )
 
   return (
-    <div className="flex min-h-screen flex-col">
-      <header className="sticky top-0 z-30 border-b border-line bg-bg/90 backdrop-blur">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-4 px-4">
+    <div className="theme-site flex min-h-screen flex-col">
+      <div className="px-3 pt-3">
+        <Link
+          to="/docs"
+          className="block rounded-lg border border-line bg-surface px-4 py-2 text-center text-xs text-ink-2 hover:text-ink sm:text-sm"
+        >
+          <span className="pulse-dot mr-2 inline-block size-1.5 rounded-full bg-accent align-middle" aria-hidden />
+          Private beta: route the data APIs you already subscribe to. <span className="text-accent">Read the docs →</span>
+        </Link>
+      </div>
+      <header className="sticky top-0 z-30 bg-bg/85 backdrop-blur">
+        <div className="mx-auto grid h-16 max-w-6xl grid-cols-[1fr_auto] items-center gap-4 px-4 md:grid-cols-[1fr_auto_1fr]">
           <Logo />
           <nav className="hidden items-center gap-1 md:flex" aria-label="Main">
             {NAV.map((n) => (
@@ -60,8 +64,8 @@ export function SiteLayout() {
               </NavLink>
             ))}
           </nav>
-          <div className="hidden items-center gap-1 md:flex">{cta}</div>
-          <button className="rounded-md p-2 md:hidden" onClick={() => setOpen(!open)} aria-label={open ? 'Close menu' : 'Open menu'} aria-expanded={open}>
+          <div className="hidden items-center justify-end gap-1 md:flex">{cta}</div>
+          <button className="justify-self-end rounded-md p-2 md:hidden" onClick={() => setOpen(!open)} aria-label={open ? 'Close menu' : 'Open menu'} aria-expanded={open}>
             {open ? <X className="size-5" /> : <Menu className="size-5" />}
           </button>
         </div>
@@ -107,7 +111,7 @@ export function SiteLayout() {
 
 export function Prose({ children }: { children: React.ReactNode }) {
   return (
-    <div className="mx-auto max-w-3xl px-4 py-12 [&_h1]:text-3xl [&_h1]:font-semibold [&_h1]:tracking-tight [&_h2]:mt-10 [&_h2]:text-xl [&_h2]:font-semibold [&_h3]:mt-6 [&_h3]:font-semibold [&_li]:mt-1 [&_p]:mt-3 [&_p]:leading-relaxed [&_p]:text-ink-2 [&_ul]:mt-3 [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:text-ink-2">
+    <div className="mx-auto max-w-3xl px-4 py-12 [&_h1]:font-display [&_h1]:text-5xl [&_h2]:mt-10 [&_h2]:text-xl [&_h2]:font-semibold [&_h3]:mt-6 [&_h3]:font-semibold [&_li]:mt-1 [&_p]:mt-3 [&_p]:leading-relaxed [&_p]:text-ink-2 [&_ul]:mt-3 [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:text-ink-2">
       {children}
     </div>
   )

@@ -13,7 +13,7 @@ const PLANS = [
 export function Pricing() {
   return (
     <div className="mx-auto max-w-6xl px-4 py-12">
-      <h1 className="text-3xl font-semibold tracking-tight">Pricing</h1>
+      <h1 className="font-display text-5xl">Pricing</h1>
       <p className="mt-3 max-w-2xl text-ink-2">
         ark3 charges for orchestration: logical requests to your group functions. Upstream charges stay with your own provider subscriptions and are
         billed by them, not us. The beta is free; the plans below are our current plan, not final prices.
