@@ -1,11 +1,9 @@
 import {
   AlertTriangle,
   ArrowRight,
-  Ban,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  Eye,
   GitBranch,
   KeyRound,
   Layers,
@@ -143,7 +141,7 @@ interface Feature {
 
 const FEATURES: Feature[] = [
   {
-    title: 'Always powered by the best API',
+    title: 'Your service powered by the best API',
     body: 'On API marketplaces, the “best” API keeps changing: providers go into maintenance, slow down or change their responses. ark3 keeps ranking the APIs you subscribe to on valid responses, speed and cost, and sends every request to whichever is best right now.',
     visual: (
       <WindowChrome title="get_post · live ranking">
@@ -166,7 +164,7 @@ const FEATURES: Feature[] = [
     ),
   },
   {
-    title: 'A fallback, always ready',
+    title: 'A fallback API ready for emergencies',
     body: 'ark3 sample-tests each of your APIs with its usual payload, so a verified backup is standing by. If your main API goes down, requests move to the backup automatically and your service keeps running. Sample tests are opt-in and stay within the limits you set.',
     visual: (
       <WindowChrome title="get_post · fallback">
@@ -324,46 +322,27 @@ function Features() {
 /* 3. About us                                                          */
 /* ------------------------------------------------------------------ */
 
-const PRINCIPLES = [
-  { icon: CheckCircle2, title: 'Valid, not just 200', body: 'Identity match, required fields, strict types. Missing optional fields stay null, never a guessed zero.' },
-  { icon: GitBranch, title: 'Failure domains, not logos', body: 'The same supplier resold on two marketplaces counts once. You always see your real redundancy.' },
-  { icon: ShieldCheck, title: 'Bounded by design', body: 'Sequential attempts, deadlines, circuit breakers and hard spend caps. We never evade upstream limits.' },
-  { icon: Eye, title: 'Transparent costs', body: 'Every upstream attempt and its possible cost is logged. No savings claims we can’t evidence.' },
+const PILLARS = [
+  { title: 'No marketplace.', body: 'We don’t sell API access or list providers. ark3 only routes between subscriptions you already hold.' },
+  { title: 'Your keys only.', body: 'Every request runs on your own credentials and your own plan. Upstream bills stay between you and the provider.' },
+  { title: 'Valid, not just 200.', body: 'A response has to be the right item with the right fields. Anything else counts as a failure, and we move on.' },
+  { title: 'No surprises.', body: 'Strict attempt limits, deadlines and spend caps. Every attempt and its possible cost is logged where you can see it.' },
 ]
 
 function About() {
   return (
     <Slide id="about">
-      <div className="mx-auto grid w-full max-w-6xl gap-12 lg:grid-cols-[1fr_1.15fr] lg:items-center">
-        <div>
-          <p className="text-sm font-medium text-accent">About us</p>
-          <h2 className="font-display mt-2 text-4xl leading-tight sm:text-5xl">We route. We never resell.</h2>
-          <p className="mt-5 leading-relaxed text-ink-2">
-            ark3 exists because teams building on third-party data keep paying for two or three interchangeable providers, then hand-wiring
-            fallbacks between them. We think that reliability layer should be one stable endpoint you control.
-          </p>
-          <p className="mt-4 leading-relaxed text-ink-2">
-            So we built a gateway that works only with your keys and your existing subscriptions. We own zero upstream accounts, run no API
-            marketplace, and charge only for orchestration. Upstream bills stay between you and your provider.
-          </p>
-          <div className="mt-8 rounded-2xl border border-line bg-surface p-5">
-            <p className="flex items-center gap-2 font-medium">
-              <Ban className="size-4 text-accent" aria-hidden /> What we won’t do
-            </p>
-            <p className="mt-2 text-sm leading-relaxed text-ink-2">
-              Buy subscriptions on your behalf, recommend providers you haven’t connected, scrape, bypass authentication or anti-bot measures, or
-              promise perfect uptime.
-            </p>
-          </div>
-        </div>
-        <div className="grid gap-4 sm:grid-cols-2">
-          {PRINCIPLES.map((p) => (
-            <div key={p.title} className="rounded-2xl border border-line bg-surface p-6">
-              <span className="grid size-10 place-items-center rounded-xl bg-accent-soft text-accent">
-                <p.icon className="size-5" aria-hidden />
-              </span>
-              <h3 className="mt-5 font-semibold">{p.title}</h3>
-              <p className="mt-2 text-sm leading-relaxed text-ink-2">{p.body}</p>
+      <div className="mx-auto w-full max-w-6xl">
+        <p className="text-sm font-medium text-accent">About us</p>
+        <h2 className="font-display mt-6 max-w-5xl text-4xl leading-[1.04] tracking-[-0.045em] sm:text-6xl lg:text-7xl">
+          We put one stable endpoint in front of the API marketplaces you already use.{' '}
+          <span className="text-ink-3">Providers come and go. Your app stays up.</span>
+        </h2>
+        <div className="mt-16 grid gap-10 sm:grid-cols-2 lg:mt-24 lg:grid-cols-4 lg:gap-12">
+          {PILLARS.map((p) => (
+            <div key={p.title} className="border-t border-line pt-6">
+              <h3 className="text-xl font-semibold tracking-tight">{p.title}</h3>
+              <p className="mt-3 leading-relaxed text-ink-3">{p.body}</p>
             </div>
           ))}
         </div>
