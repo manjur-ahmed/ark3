@@ -60,7 +60,7 @@ export function Docs() {
       <h2>Concepts</h2>
       <ul>
         <li>
-          <strong>Connected platform</strong>: your own account at a marketplace or provider (RapidAPI, a direct HTTP provider). The only way to add
+          <strong>Connected platform</strong>: your own account at a supported API marketplace (RapidAPI today). The only way to add
           upstream access.
         </li>
         <li>

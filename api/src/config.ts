@@ -12,7 +12,7 @@ export interface AppConfig {
   devSecretsKey?: Buffer;
   /** Origin of the synthetic mock upstream server, e.g. http://localhost:4010. Unset disables the mock marketplace. */
   mockUpstreamUrl?: string;
-  /** Real upstream calls (RapidAPI, direct HTTP) are off unless explicitly enabled. */
+  /** Real upstream calls (RapidAPI) are off unless explicitly enabled. */
   liveUpstreams: boolean;
   gatewayPublicUrl: string;
   frontendUrl: string;

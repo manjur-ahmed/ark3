@@ -42,7 +42,7 @@ create table gateway_keys (
 );
 create index gateway_keys_workspace on gateway_keys (workspace_id);
 
--- A customer's own marketplace or direct-provider account. The platform owns
+-- A customer's own marketplace account. The platform owns
 -- no upstream accounts; every row here belongs to one workspace.
 create table connections (
   id                uuid primary key default gen_random_uuid(),

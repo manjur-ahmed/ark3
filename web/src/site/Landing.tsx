@@ -170,14 +170,14 @@ const STEPS: Step[] = [
   {
     kicker: 'Step 1 · Connect',
     title: 'Bring the accounts you already have',
-    body: 'Add your own RapidAPI or direct-provider credentials. ark3 imports only endpoints you already subscribe to. There is no catalogue to browse and nothing to buy.',
+    body: 'Add your own RapidAPI key. ark3 imports only the endpoints you already subscribe to. There is no catalogue to browse and nothing to buy.',
     visual: (
       <WindowChrome title="Connected platforms">
         <ul className="divide-y divide-white/5 text-sm">
           {[
-            { name: 'RapidAPI', note: 'Key ••••3a9c · 3 APIs imported', pill: <Pill tone="good">active</Pill> },
-            { name: 'Direct HTTPS provider', note: 'Bearer token · 1 API imported', pill: <Pill tone="good">active</Pill> },
+            { name: 'RapidAPI', note: 'Key ••••3a9c · 4 APIs imported', pill: <Pill tone="good">active</Pill> },
             { name: 'Zyla API Hub', note: 'Terms and auth still being verified', pill: <Pill tone="muted">soon</Pill> },
+            { name: 'Datalayer', note: 'Integration still being verified', pill: <Pill tone="muted">soon</Pill> },
           ].map((p) => (
             <li key={p.name} className="flex items-center justify-between gap-3 px-4 py-3">
               <div className="min-w-0">

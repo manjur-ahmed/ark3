@@ -7,7 +7,7 @@ import { UpstreamRequest } from '../adapters/mapping';
 import { loadConfig } from '../config';
 import { sendHttp } from '../net/http';
 
-export type Marketplace = 'mock' | 'rapidapi' | 'direct' | 'zyla' | 'datalayer';
+export type Marketplace = 'mock' | 'rapidapi' | 'zyla' | 'datalayer';
 
 export interface DiscoveredSubscription {
   template: string;
@@ -109,30 +109,10 @@ class RapidApiConnector implements Connector {
   }
 }
 
-class DirectHttpConnector implements Connector {
-  info(): ConnectorInfo {
-    const live = loadConfig().liveUpstreams;
-    return {
-      marketplace: 'direct',
-      label: 'Direct HTTP provider',
-      available: true,
-      availabilityNote: live ? 'Live calls enabled.' : 'Live calls are disabled in this environment (ARK3_LIVE_UPSTREAMS=false).',
-      discovery: 'unsupported',
-      discoveryNote: 'Direct providers have no subscription discovery. Import endpoints manually.',
-      liveDispatch: live,
-    };
-  }
-  validateCredential() {
-    return Promise.resolve('unverified' as const);
-  }
-  buildAuthHeaders(secret: string, auth: Record<string, string>) {
-    const header = (auth.header || 'authorization').toLowerCase();
-    return { [header]: auth.scheme ? `${auth.scheme} ${secret}` : secret };
-  }
-  canDispatch() {
-    return loadConfig().liveUpstreams;
-  }
-}
+// Direct connections to individual HTTPS APIs are deliberately not offered
+// (product decision, 2026-11-27): upstream access comes only through
+// supported marketplaces. There is no 'direct' connector, so the API refuses
+// to create one and nothing can dispatch through one.
 
 class UnverifiedConnector implements Connector {
   constructor(
@@ -165,7 +145,6 @@ class UnverifiedConnector implements Connector {
 const CONNECTORS: Record<Marketplace, Connector> = {
   mock: new MockConnector(),
   rapidapi: new RapidApiConnector(),
-  direct: new DirectHttpConnector(),
   zyla: new UnverifiedConnector(
     'zyla',
     'Zyla API Hub',

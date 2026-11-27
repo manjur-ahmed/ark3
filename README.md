@@ -1,6 +1,6 @@
 # ark3
 
-Bring-your-own-key routing and failover for interchangeable data APIs. Customers connect accounts they already own (RapidAPI, direct providers), group equivalent endpoints, and call one stable URL:
+Bring-your-own-key routing and failover for interchangeable data APIs. Customers connect marketplace accounts they already own (RapidAPI today), group equivalent endpoints, and call one stable URL:
 
 ```
 POST https://api.ark3.io/{user_id}/{group_slug}/{function_name}
@@ -19,7 +19,7 @@ api/            NestJS (Fastify) control API + gateway, SQL migrations, mock ups
   src/core        candidate loading, execution, trace persistence, health
   src/routing     router, policy, circuit breaker, metrics (pure, unit-tested)
   src/adapters    mapping DSL, output validation, internal templates (mock only)
-  src/connectors  mock / RapidAPI / direct HTTP; Zyla and Datalayer shown as unavailable
+  src/connectors  mock / RapidAPI; Zyla and Datalayer shown as unavailable; no direct HTTPS connections (by design)
   src/control     dashboard API (auth, keys, connections, groups, functions, analytics)
   src/gateway     public data-plane endpoint
   mock/           synthetic upstreams (no real providers)
@@ -56,10 +56,10 @@ curl -X POST localhost:4010/__control -H 'content-type: application/json' -d '{"
 | | Mock mode | Live mode |
 |---|---|---|
 | Env | `ARK3_MOCK_UPSTREAM_URL=http://localhost:4010` | `ARK3_LIVE_UPSTREAMS=true` |
-| Upstreams | synthetic, `api/mock/server.mjs` | the customer's own RapidAPI / direct credentials |
+| Upstreams | synthetic, `api/mock/server.mjs` | the customer's own RapidAPI credentials |
 | Production | refused at boot | allowed only with KMS secrets (not built yet) |
 
-Live mode is off by default. With it off, RapidAPI/direct endpoints can be imported but are never called (shown as "live calls off", excluded from routing).
+Live mode is off by default. With it off, RapidAPI endpoints can be imported but are never called (shown as "live calls off", excluded from routing).
 
 ## Tests
 

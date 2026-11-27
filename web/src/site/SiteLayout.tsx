@@ -45,7 +45,7 @@ export function SiteLayout() {
 
   return (
     <div className="theme-brand flex min-h-screen flex-col">
-      <div className="px-3 pt-3">
+      <div className="snap-start px-3 pt-3">
         <Link
           to="/docs"
           className="block rounded-lg border border-line bg-surface px-4 py-2 text-center text-xs text-ink-2 hover:text-ink sm:text-sm"

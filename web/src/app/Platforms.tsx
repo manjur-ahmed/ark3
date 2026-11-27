@@ -58,8 +58,6 @@ function PlatformCard({ platform, connections, reload }: { platform: Platform; c
 function ConnectForm({ platform, onDone, onCancel }: { platform: Platform; onDone: () => void; onCancel: () => void }) {
   const [label, setLabel] = useState(`My ${platform.label} account`)
   const [secret, setSecret] = useState('')
-  const [header, setHeader] = useState('Authorization')
-  const [scheme, setScheme] = useState('Bearer')
   const action = useAction()
   return (
     <form
@@ -71,7 +69,6 @@ function ConnectForm({ platform, onDone, onCancel }: { platform: Platform; onDon
             marketplace: platform.marketplace,
             label,
             secret,
-            authConfig: platform.marketplace === 'direct' ? { header, ...(scheme ? { scheme } : {}) } : {},
           })
           onDone()
         })
@@ -83,16 +80,6 @@ function ConnectForm({ platform, onDone, onCancel }: { platform: Platform; onDon
       <Field label={platform.marketplace === 'rapidapi' ? 'RapidAPI key' : 'API key'} hint="Encrypted at rest and only ever shown masked.">
         <Input type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value)} required />
       </Field>
-      {platform.marketplace === 'direct' && (
-        <>
-          <Field label="Auth header">
-            <Input value={header} onChange={(e) => setHeader(e.target.value)} />
-          </Field>
-          <Field label="Scheme (optional)" hint="e.g. Bearer. Leave blank to send the key as-is.">
-            <Input value={scheme} onChange={(e) => setScheme(e.target.value)} />
-          </Field>
-        </>
-      )}
       <div className="sm:col-span-2">
         <ErrorText>{action.error}</ErrorText>
         <div className="mt-2 flex gap-2">
