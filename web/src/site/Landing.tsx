@@ -79,10 +79,10 @@ function Hero() {
           <p className="mx-auto inline-flex items-center gap-2 rounded-full border border-line bg-surface/70 px-3 py-1 text-xs text-ink-2 lg:mx-0">
             <span className="pulse-dot size-1.5 rounded-full bg-accent" aria-hidden /> Private beta · bring your own keys
           </p>
-          <h1 className="font-display mt-6 text-5xl leading-[1.02] text-balance sm:text-6xl lg:text-7xl">
+          <h1 className="font-display mt-6 text-4xl leading-[1.04] text-balance sm:text-5xl lg:text-6xl">
             OpenRouter for <span className="text-accent">API marketplaces</span>
           </h1>
-          <p className="mx-auto mt-6 max-w-xl text-lg text-ink-2 lg:mx-0">
+          <p className="mx-auto mt-5 max-w-xl text-base text-ink-2 lg:mx-0">
             Create a stable endpoint to the best API service available on RapidAPI, Datalayer and Zyla
           </p>
           <div className="mt-8 flex flex-wrap justify-center gap-3 lg:justify-start">
@@ -271,7 +271,7 @@ function Features() {
         onFocus={() => setPaused(true)}
         onBlur={() => setPaused(false)}
       >
-        <h2 className="font-display text-center text-4xl sm:text-5xl">Features</h2>
+        <h2 className="font-display text-center text-3xl sm:text-4xl">Features</h2>
 
         <div
           role="region"
@@ -285,8 +285,8 @@ function Features() {
           className="relative mt-10 grid items-center gap-10 rounded-3xl border border-line bg-bg/60 p-6 outline-none sm:p-10 lg:grid-cols-2"
         >
           <div key={`t${index}`} className="animate-[fade_400ms_ease-out]" aria-live="polite">
-            <h3 className="font-display text-3xl leading-tight sm:text-4xl">{f.title}</h3>
-            <p className="mt-4 leading-relaxed text-ink-2">{f.body}</p>
+            <h3 className="font-display text-2xl leading-tight sm:text-3xl">{f.title}</h3>
+            <p className="mt-4 text-[15px] leading-relaxed text-ink-2">{f.body}</p>
           </div>
           <div key={`v${index}`} className="animate-[fade_400ms_ease-out]">
             {f.visual}
@@ -346,15 +346,15 @@ function About() {
     <Slide id="about">
       <div className="mx-auto w-full max-w-6xl">
         <p className="text-sm font-medium text-accent">About us</p>
-        <h2 className="font-display mt-6 max-w-5xl text-4xl leading-[1.04] tracking-[-0.045em] sm:text-6xl lg:text-7xl">
+        <h2 className="font-display mt-5 max-w-4xl text-3xl leading-[1.08] tracking-[-0.04em] sm:text-4xl lg:text-5xl">
           We put one stable endpoint in front of the API marketplaces you already use.{' '}
           <span className="text-ink-3">Providers come and go. Your app stays up.</span>
         </h2>
-        <div className="mt-16 grid gap-10 sm:grid-cols-2 lg:mt-24 lg:grid-cols-4 lg:gap-12">
+        <div className="mt-12 grid gap-10 sm:grid-cols-2 lg:mt-16 lg:grid-cols-4 lg:gap-12">
           {PILLARS.map((p) => (
             <div key={p.title} className="border-t border-line pt-6">
-              <h3 className="text-xl font-semibold tracking-tight">{p.title}</h3>
-              <p className="mt-3 leading-relaxed text-ink-3">{p.body}</p>
+              <h3 className="text-lg font-semibold tracking-tight">{p.title}</h3>
+              <p className="mt-3 text-[15px] leading-relaxed text-ink-3">{p.body}</p>
             </div>
           ))}
         </div>
@@ -380,8 +380,8 @@ function Cta() {
               </span>
             ))}
           </div>
-          <h2 className="font-display mx-auto max-w-3xl text-4xl leading-[1.05] text-balance sm:text-6xl">Stop writing one&#8209;off adapters.</h2>
-          <p className="mx-auto mt-5 max-w-xl text-lg text-ink-2">
+          <h2 className="font-display mx-auto max-w-3xl text-3xl leading-[1.08] text-balance sm:text-5xl">Stop writing one&#8209;off adapters.</h2>
+          <p className="mx-auto mt-4 max-w-xl text-base text-ink-2">
             Starting with permitted public Instagram and TikTok lookups, with more read-only data categories as they’re validated.
           </p>
           <div className="mt-10 flex flex-wrap justify-center gap-3">
