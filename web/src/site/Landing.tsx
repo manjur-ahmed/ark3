@@ -82,11 +82,10 @@ function Hero() {
             <span className="pulse-dot size-1.5 rounded-full bg-accent" aria-hidden /> Private beta · bring your own keys
           </p>
           <h1 className="font-display mt-6 text-5xl leading-[1.02] text-balance sm:text-6xl lg:text-7xl">
-            When your data APIs fail, <span className="text-accent">your product doesn’t.</span>
+            OpenRouter for <span className="text-accent">API marketplaces</span>
           </h1>
           <p className="mx-auto mt-6 max-w-xl text-lg text-ink-2 lg:mx-0">
-            One stable endpoint in front of the data API subscriptions you already pay for. ark3 validates every response and fails over before
-            your users notice.
+            Create a stable endpoint that connects to the best API service on RapidAPI/Datalayer/Zyla
           </p>
           <div className="mt-8 flex flex-wrap justify-center gap-3 lg:justify-start">
             <Link to={primaryHref} className="inline-flex items-center gap-2 rounded-full bg-accent px-5 py-2.5 text-sm font-medium text-accent-ink hover:brightness-110">
