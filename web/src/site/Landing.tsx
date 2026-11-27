@@ -22,7 +22,7 @@ const primaryLabel = DASHBOARD_ENABLED ? 'Get started' : 'Request beta access'
 
 const SLIDES = [
   { id: 'hero', label: 'Home' },
-  { id: 'how', label: 'How it works' },
+  { id: 'features', label: 'Features' },
   { id: 'about', label: 'About' },
   { id: 'start', label: 'Get started' },
 ] as const
@@ -85,14 +85,14 @@ function Hero() {
             OpenRouter for <span className="text-accent">API marketplaces</span>
           </h1>
           <p className="mx-auto mt-6 max-w-xl text-lg text-ink-2 lg:mx-0">
-            Create a stable endpoint that connects to the best API service on RapidAPI/Datalayer/Zyla
+            Create a stable endpoint to the best API service available on RapidAPI, Datalayer and Zyla
           </p>
           <div className="mt-8 flex flex-wrap justify-center gap-3 lg:justify-start">
             <Link to={primaryHref} className="inline-flex items-center gap-2 rounded-full bg-accent px-5 py-2.5 text-sm font-medium text-accent-ink hover:brightness-110">
               {primaryLabel} <ArrowRight className="size-4" aria-hidden />
             </Link>
-            <a href="#how" className="inline-flex items-center rounded-full border border-line bg-surface px-5 py-2.5 text-sm font-medium hover:border-accent/60">
-              See how it works
+            <a href="#features" className="inline-flex items-center rounded-full border border-line bg-surface px-5 py-2.5 text-sm font-medium hover:border-accent/60">
+              Explore features
             </a>
           </div>
         </div>
@@ -132,53 +132,28 @@ function Hero() {
 }
 
 /* ------------------------------------------------------------------ */
-/* 2. Explainer slideshow                                               */
+/* 2. Features slideshow                                                */
 /* ------------------------------------------------------------------ */
 
-interface Step {
-  kicker: string
+interface Feature {
   title: string
   body: string
   visual: ReactNode
 }
 
-const STEPS: Step[] = [
+const FEATURES: Feature[] = [
   {
-    kicker: 'The problem',
-    title: 'Data APIs fail in ways a status code won’t tell you',
-    body: 'A provider returns HTTP 200 with garbage, another rate-limits you, a third changes its schema overnight. Your app breaks and your engineers write yet another one-off adapter.',
+    title: 'Always powered by the best API',
+    body: 'On API marketplaces, the “best” API keeps changing: providers go into maintenance, slow down or change their responses. ark3 keeps ranking the APIs you subscribe to on valid responses, speed and cost, and sends every request to whichever is best right now.',
     visual: (
-      <div className="space-y-2">
-        {[
-          { icon: <XCircle className="size-4 text-bad" />, label: 'Provider A', text: '200 OK, like_count: "lots"' },
-          { icon: <AlertTriangle className="size-4 text-warn" />, label: 'Provider C', text: '429 Too Many Requests' },
-          { icon: <AlertTriangle className="size-4 text-warn" />, label: 'Provider D', text: 'field "likes" renamed overnight' },
-          { icon: <span className="text-sm">💬</span>, label: 'Support ticket', text: '"Our dashboard is blank"' },
-        ].map((c) => (
-          <div key={c.label} className="flex items-center gap-3 rounded-xl border border-line bg-surface px-4 py-3">
-            <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-surface-2">{c.icon}</span>
-            <div className="min-w-0">
-              <p className="text-[11px] text-ink-3">{c.label}</p>
-              <p className="truncate text-sm">{c.text}</p>
-            </div>
-          </div>
-        ))}
-      </div>
-    ),
-  },
-  {
-    kicker: 'Step 1 · Connect',
-    title: 'Bring the accounts you already have',
-    body: 'Add your own RapidAPI key. ark3 imports only the endpoints you already subscribe to. There is no catalogue to browse and nothing to buy.',
-    visual: (
-      <WindowChrome title="Connected platforms">
-        <ul className="divide-y divide-white/5 text-sm">
+      <WindowChrome title="get_post · live ranking">
+        <ul className="space-y-2 p-4 text-sm">
           {[
-            { name: 'RapidAPI', note: 'Key ••••3a9c · 4 APIs imported', pill: <Pill tone="good">active</Pill> },
-            { name: 'Zyla API Hub', note: 'Terms and auth still being verified', pill: <Pill tone="muted">soon</Pill> },
-            { name: 'Datalayer', note: 'Integration still being verified', pill: <Pill tone="muted">soon</Pill> },
+            { name: 'Provider B', note: 'valid 99.4% · 212 ms · $0.001', pill: <Pill tone="accent">#1 · serving</Pill> },
+            { name: 'Provider C', note: 'valid 98.1% · 340 ms · $0.002', pill: <Pill tone="good">#2 · ready</Pill> },
+            { name: 'Provider A', note: 'under maintenance · demoted', pill: <Pill tone="warn">paused</Pill> },
           ].map((p) => (
-            <li key={p.name} className="flex items-center justify-between gap-3 px-4 py-3">
+            <li key={p.name} className="flex items-center justify-between gap-3 rounded-lg border border-white/5 bg-white/[0.02] px-3 py-2.5">
               <div className="min-w-0">
                 <p className="font-medium">{p.name}</p>
                 <p className="truncate text-xs text-ink-3">{p.note}</p>
@@ -191,78 +166,84 @@ const STEPS: Step[] = [
     ),
   },
   {
-    kicker: 'Step 2 · Group',
-    title: 'Group equivalent endpoints, review, publish',
-    body: 'Create a group like instagram-apis and pick its sources. ark3 proposes functions with canonical schemas and deterministic mappings, each tested against fixtures before you approve.',
+    title: 'A fallback, always ready',
+    body: 'ark3 sample-tests each of your APIs with its usual payload, so a verified backup is standing by. If your main API goes down, requests move to the backup automatically and your service keeps running. Sample tests are opt-in and stay within the limits you set.',
     visual: (
-      <WindowChrome title="Create group · Review functions">
+      <WindowChrome title="get_post · fallback">
         <div className="space-y-3 p-4 text-sm">
-          {[
-            { fn: 'get_post', sources: 'Provider A, Provider B', domains: 2 },
-            { fn: 'get_profile', sources: 'Provider A, Provider C', domains: 2 },
-          ].map((f) => (
-            <div key={f.fn} className="rounded-lg border border-white/5 bg-white/[0.02] p-3">
-              <div className="flex items-center justify-between gap-2">
-                <code>{f.fn}</code>
-                <Pill tone="accent">{f.domains} independent providers</Pill>
-              </div>
-              <p className="mt-1 text-xs text-ink-3">{f.sources}</p>
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                <Pill tone="good">✓ mapping valid</Pill>
-                <Pill tone="good">✓ fixture passes</Pill>
-                <Pill tone="good">✓ empty 200 rejected</Pill>
-              </div>
+          <div className="flex items-center gap-3 rounded-lg border border-white/5 bg-white/[0.02] p-3">
+            <XCircle className="size-4 shrink-0 text-bad" aria-hidden />
+            <div className="min-w-0 flex-1">
+              <p className="font-medium">Main API · Provider A</p>
+              <p className="text-xs text-ink-3">503 Service Unavailable</p>
             </div>
-          ))}
-          <div className="rounded-lg bg-accent py-2 text-center text-sm font-medium text-accent-ink">Approve and publish</div>
+          </div>
+          <div className="flex items-center gap-3 rounded-lg border border-accent/30 bg-accent/[0.06] p-3">
+            <CheckCircle2 className="size-4 shrink-0 text-good" aria-hidden />
+            <div className="min-w-0 flex-1">
+              <p className="font-medium">Backup · Provider B</p>
+              <p className="text-xs text-ink-3">served the request in 212 ms</p>
+            </div>
+          </div>
+          <p className="flex items-center gap-2 px-1 text-xs text-ink-3">
+            <span className="pulse-dot size-1.5 rounded-full bg-good" aria-hidden /> Backup last sample-tested 4 min ago · passed
+          </p>
         </div>
       </WindowChrome>
     ),
   },
   {
-    kicker: 'Step 3 · Route',
-    title: 'One stable URL. Valid responses only.',
-    body: 'Each call picks a healthy, eligible source from that group, checks the response is the right entity with the required fields, and falls back within a strict attempt and time budget.',
+    title: 'Swap APIs without rewriting code',
+    body: 'ark3 uses AI to map every API in a group to one standard request and response, which you review before it goes live. Your app calls a single ark3 endpoint, so swapping or adding an API never means rushing out new code. We handle the rest.',
     visual: (
-      <WindowChrome title="req_8m77 · trace">
-        <ol className="space-y-2.5 p-4 font-mono text-xs">
-          {[
-            { t: '0 ms', tone: 'text-ink-2', text: 'input validated · shortcode' },
-            { t: '3 ms', tone: 'text-ink-2', text: 'rank A (0.81), B (0.78)' },
-            { t: '412 ms', tone: 'text-bad', text: 'A → 200 · invalid_response' },
-            { t: '626 ms', tone: 'text-good', text: 'B → 200 · identity match · valid' },
-            { t: '628 ms', tone: 'text-good', text: 'returned · attempts 2 · recovered' },
-          ].map((r) => (
-            <li key={r.t} className="flex gap-3">
-              <span className="w-14 shrink-0 text-right text-ink-3">{r.t}</span>
-              <span className={r.tone}>{r.text}</span>
-            </li>
+      <div className="space-y-3">
+        <WindowChrome title="your-app.ts">
+          <pre className="overflow-x-auto p-4 font-mono text-[11px] leading-relaxed text-ink-2">
+            {`await fetch('https://api.ark3.io/usr_123/instagram-apis/get_post', {
+  method: 'POST',
+  headers: { Authorization: \`Bearer \${ARK3_KEY}\` },
+  body: JSON.stringify({ shortcode: 'example123' }),
+})`}
+          </pre>
+        </WindowChrome>
+        <div className="grid grid-cols-3 gap-2 text-center text-[11px]">
+          {['Provider A', 'Provider B', 'Provider C'].map((p) => (
+            <div key={p} className="rounded-lg border border-line bg-surface px-2 py-2">
+              <p className="font-medium text-ink">{p}</p>
+              <p className="text-ink-3">mapped ✓</p>
+            </div>
           ))}
-        </ol>
-      </WindowChrome>
+        </div>
+      </div>
     ),
   },
   {
-    kicker: 'Step 4 · Watch',
-    title: 'See your real redundancy',
-    body: 'Every function shows how many independent providers can serve it right now. When a function is down to one, ark3 tells you, instead of pretending a reseller of the same supplier is a backup.',
+    title: 'Monitor performance and get alerts',
+    body: 'See success rates, latency and fallbacks for every endpoint, and get an alert the moment something changes, like an API slowing down or an endpoint losing its backup.',
     visual: (
-      <WindowChrome title="instagram-apis · readiness">
-        <ul className="space-y-2 p-4 text-sm">
-          {[
-            { fn: 'get_post', note: '2 of 2 providers usable', pill: <Pill tone="good">● Redundant</Pill> },
-            { fn: 'get_profile', note: '1 of 2 usable · circuit open on C', pill: <Pill tone="warn">▲ Degraded</Pill> },
-            { fn: 'get_video', note: 'only 1 provider connected', pill: <Pill tone="warn">◐ Single</Pill> },
-          ].map((f) => (
-            <li key={f.fn} className="flex items-center justify-between gap-3 rounded-lg border border-white/5 bg-white/[0.02] px-3 py-2.5">
-              <div className="min-w-0">
-                <code>{f.fn}</code>
-                <p className="truncate text-xs text-ink-3">{f.note}</p>
+      <WindowChrome title="Analytics">
+        <div className="space-y-3 p-4">
+          <div className="grid grid-cols-3 gap-2 text-center">
+            {[
+              { k: 'Valid success', v: '99.6%' },
+              { k: 'p95 latency', v: '318 ms' },
+              { k: 'Recovered', v: '27' },
+            ].map((m) => (
+              <div key={m.k} className="rounded-lg border border-white/5 bg-white/[0.02] px-2 py-2">
+                <p className="text-[10px] text-ink-3">{m.k}</p>
+                <p className="text-base font-semibold tabular-nums">{m.v}</p>
               </div>
-              {f.pill}
-            </li>
-          ))}
-        </ul>
+            ))}
+          </div>
+          <div className="flex items-start gap-3 rounded-lg border border-warn/40 bg-warn/[0.06] p-3 text-sm">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warn" aria-hidden />
+            <div className="min-w-0">
+              <p className="font-medium">get_profile lost its backup</p>
+              <p className="text-xs text-ink-3">Provider C is failing sample tests · alert sent</p>
+            </div>
+          </div>
+          <p className="text-[10px] text-ink-3">Illustrative figures.</p>
+        </div>
       </WindowChrome>
     ),
   },
@@ -270,11 +251,11 @@ const STEPS: Step[] = [
 
 const AUTO_MS = 7000
 
-function Explainer() {
+function Features() {
   const [index, setIndex] = useState(0)
   const [paused, setPaused] = useState(false)
   const reduceMotion = useRef(typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches)
-  const go = useCallback((i: number) => setIndex((i + STEPS.length) % STEPS.length), [])
+  const go = useCallback((i: number) => setIndex((i + FEATURES.length) % FEATURES.length), [])
 
   useEffect(() => {
     if (paused || reduceMotion.current) return
@@ -282,9 +263,9 @@ function Explainer() {
     return () => clearTimeout(t)
   }, [index, paused, go])
 
-  const step = STEPS[index]
+  const f = FEATURES[index]
   return (
-    <Slide id="how" className="border-y border-line bg-surface/40">
+    <Slide id="features" className="border-y border-line bg-surface/40">
       <div
         className="mx-auto w-full max-w-6xl"
         onMouseEnter={() => setPaused(true)}
@@ -292,54 +273,47 @@ function Explainer() {
         onFocus={() => setPaused(true)}
         onBlur={() => setPaused(false)}
       >
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <p className="text-sm font-medium text-accent">How it works</p>
-            <h2 className="font-display mt-2 text-4xl sm:text-5xl">From flaky to failover in four steps</h2>
-          </div>
-          <div className="flex gap-2">
-            <button onClick={() => go(index - 1)} className="grid size-10 place-items-center rounded-full border border-line hover:border-accent/60" aria-label="Previous step">
-              <ChevronLeft className="size-5" />
-            </button>
-            <button onClick={() => go(index + 1)} className="grid size-10 place-items-center rounded-full border border-line hover:border-accent/60" aria-label="Next step">
-              <ChevronRight className="size-5" />
-            </button>
-          </div>
-        </div>
+        <h2 className="font-display text-center text-4xl sm:text-5xl">Features</h2>
 
         <div
           role="region"
           aria-roledescription="carousel"
-          aria-label="How ark3 works"
+          aria-label="Features"
           tabIndex={0}
           onKeyDown={(e) => {
             if (e.key === 'ArrowRight') go(index + 1)
             if (e.key === 'ArrowLeft') go(index - 1)
           }}
-          className="mt-10 grid items-center gap-10 rounded-3xl border border-line bg-bg/60 p-6 outline-none sm:p-10 lg:grid-cols-2"
+          className="relative mt-10 grid items-center gap-10 rounded-3xl border border-line bg-bg/60 p-6 outline-none sm:p-10 lg:grid-cols-2"
         >
           <div key={`t${index}`} className="animate-[fade_400ms_ease-out]" aria-live="polite">
-            <p className="text-sm text-ink-3">{step.kicker}</p>
-            <h3 className="font-display mt-3 text-3xl leading-tight sm:text-4xl">{step.title}</h3>
-            <p className="mt-4 leading-relaxed text-ink-2">{step.body}</p>
+            <h3 className="font-display text-3xl leading-tight sm:text-4xl">{f.title}</h3>
+            <p className="mt-4 leading-relaxed text-ink-2">{f.body}</p>
           </div>
           <div key={`v${index}`} className="animate-[fade_400ms_ease-out]">
-            {step.visual}
+            {f.visual}
           </div>
         </div>
 
-        <div className="mt-6 grid grid-cols-5 gap-2" role="tablist" aria-label="Steps">
-          {STEPS.map((s, i) => (
-            <button key={s.kicker} role="tab" aria-selected={i === index} onClick={() => go(i)} className="group text-left">
-              <span className="block h-1 overflow-hidden rounded-full bg-line">
-                <span
-                  className={`block h-full rounded-full bg-accent ${i === index && !paused && !reduceMotion.current ? 'animate-[progress_7000ms_linear]' : ''}`}
-                  style={{ width: i < index ? '100%' : i === index ? (paused || reduceMotion.current ? '100%' : undefined) : '0%' }}
-                />
-              </span>
-              <span className={`mt-2 hidden text-xs sm:block ${i === index ? 'text-ink' : 'text-ink-3 group-hover:text-ink-2'}`}>{s.kicker}</span>
-            </button>
-          ))}
+        <div className="mt-6 flex items-center justify-center gap-4">
+          <button onClick={() => go(index - 1)} className="grid size-10 place-items-center rounded-full border border-line hover:border-accent/60" aria-label="Previous feature">
+            <ChevronLeft className="size-5" />
+          </button>
+          <div className="flex items-center gap-2" role="tablist" aria-label="Features">
+            {FEATURES.map((x, i) => (
+              <button
+                key={x.title}
+                role="tab"
+                aria-selected={i === index}
+                aria-label={x.title}
+                onClick={() => go(i)}
+                className={`h-2 rounded-full transition-all ${i === index ? 'w-8 bg-accent' : 'w-2 bg-ink-3 hover:bg-ink-2'}`}
+              />
+            ))}
+          </div>
+          <button onClick={() => go(index + 1)} className="grid size-10 place-items-center rounded-full border border-line hover:border-accent/60" aria-label="Next feature">
+            <ChevronRight className="size-5" />
+          </button>
         </div>
       </div>
     </Slide>
@@ -480,7 +454,7 @@ export function Landing() {
     <>
       <SlideDots />
       <Hero />
-      <Explainer />
+      <Features />
       <About />
       <Cta />
     </>
