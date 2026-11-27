@@ -1,11 +1,11 @@
-import { AlertTriangle } from 'lucide-react'
+import { FlaskConical, Plus, RefreshCw, Settings2, SlidersHorizontal, Sparkles, Waypoints } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Badge, Button, Card, CopyButton, Empty, ErrorText, Field, Input, Loading, PageHeader, ReadinessBadge, Select, Tabs } from '../components/ui'
-import { api, type Connection, type GroupDetail as Detail, type Policy } from '../lib/api'
-import { useAction, useApi } from '../lib/hooks'
+import { api, type Connection, type GroupDetail as Detail, type Policy, type TraceRow } from '../lib/api'
+import { TopbarActions, useCrumbs } from '../lib/chrome'
+import { formatMs, useAction, useApi } from '../lib/hooks'
 import { ProposalReview } from './ProposalReview'
-import { RequestsTable } from './RequestsTable'
 
 type Tab = 'overview' | 'sources' | 'functions' | 'settings'
 
@@ -15,6 +15,8 @@ export function GroupDetail() {
   const tab = (params.get('tab') as Tab) ?? 'overview'
   const { data, error, loading, reload } = useApi<Detail>(`/control/groups/${id}`)
 
+  useCrumbs([{ label: 'Groups', to: '/app/groups' }, { label: data?.group.display_name ?? '…' }])
+
   if (loading && !data) return <Loading />
   if (error) return <ErrorText>{error}</ErrorText>
   if (!data) return null
@@ -22,16 +24,11 @@ export function GroupDetail() {
 
   return (
     <>
-      <PageHeader
-        title={group.display_name}
-        description={
-          <span className="flex min-w-0 flex-wrap items-center gap-1">
-            <code className="text-xs break-all">{group.base_url}</code>
-            <CopyButton text={group.base_url} label="Copy base URL" />
-          </span>
-        }
-        actions={<ReadinessBadge value={data.health.readiness} />}
-      />
+      <TopbarActions>
+        <ReadinessBadge value={data.health.readiness} />
+        <CopyButton text={group.base_url} label="Copy base URL" />
+      </TopbarActions>
+      <PageHeader title={group.display_name} description={<code className="text-xs break-all text-ink-3">{group.base_url}</code>} />
       <Tabs
         value={tab}
         onChange={(t) => setParams({ tab: t })}
@@ -43,7 +40,7 @@ export function GroupDetail() {
         ]}
       />
       <div className="mt-6">
-        {tab === 'overview' && <Overview data={data} />}
+        {tab === 'overview' && <Overview data={data} goTo={(t) => setParams({ tab: t })} />}
         {tab === 'sources' && <Sources data={data} reload={reload} />}
         {tab === 'functions' && <Functions data={data} reload={reload} />}
         {tab === 'settings' && <Settings data={data} reload={reload} />}
@@ -52,52 +49,201 @@ export function GroupDetail() {
   )
 }
 
-function Overview({ data }: { data: Detail }) {
+const READINESS_WORDS: Record<string, string> = {
+  redundant: 'redundant',
+  single: 'served by a single provider',
+  untested: 'untested so far',
+  degraded: 'degraded',
+  unavailable: 'unavailable',
+}
+
+function Overview({ data, goTo }: { data: Detail; goTo: (t: Tab) => void }) {
   const published = data.functions.filter((f) => f.status === 'published')
+  const activeSources = data.sources.filter((s) => s.enabled)
+  const domains = new Set(activeSources.map((s) => s.failure_domain)).size
+  const atRisk = data.health.functions.filter((f) => f.redundancyWarning || f.readiness === 'degraded' || f.readiness === 'unavailable')
+
   return (
-    <div className="space-y-6">
-      {published.length === 0 ? (
-        <Empty title="No published functions">Open the Functions tab to review proposals from this group’s sources.</Empty>
-      ) : (
-        <Card title="Function readiness">
-          <ul className="divide-y divide-line">
+    <div className="space-y-10">
+      {/* Lead summary */}
+      <div className="space-y-4">
+        <p className="text-xl leading-relaxed font-semibold text-balance">
+          {published.length === 0 ? (
+            <>
+              This group has {activeSources.length} source{activeSources.length === 1 ? '' : 's'} from {domains} independent provider{domains === 1 ? '' : 's'}, and no
+              published functions yet.
+            </>
+          ) : (
+            <>
+              Routing {published.length} function{published.length === 1 ? '' : 's'} across {domains} independent provider{domains === 1 ? '' : 's'}.{' '}
+              {atRisk.length === 0 ? 'Every function has a working fallback.' : `${atRisk.length} need${atRisk.length === 1 ? 's' : ''} attention:`}
+            </>
+          )}
+        </p>
+        {published.length > 0 && (
+          <ol className="list-decimal space-y-2 pl-6 text-ink-2">
             {data.health.functions.map((f) => (
-              <li key={f.id} className="py-3 first:pt-0 last:pb-0">
-                <div className="flex flex-wrap items-center gap-3">
-                  <Link to={`/app/groups/${data.group.id}/functions/${f.id}`} className="font-medium hover:underline">
-                    <code>{f.slug}</code>
-                  </Link>
-                  <ReadinessBadge value={f.readiness} />
-                  <span className="text-sm text-ink-2">
-                    {f.usableFailureDomains} of {f.totalFailureDomains} independent providers usable
-                  </span>
-                </div>
-                {f.redundancyWarning && (
-                  <p className="mt-2 flex items-start gap-2 text-sm text-warn">
-                    <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
-                    {f.usableFailureDomains === 0
-                      ? 'No provider can currently serve this function.'
-                      : 'Only one independent provider can serve this function, so there’s no fallback. Connect another subscription you already hold, or arrange one independently.'}
-                  </p>
-                )}
-                {f.issues.length > 0 && (
-                  <ul className="mt-2 space-y-0.5 text-xs text-ink-3">
-                    {f.issues.map((i) => (
-                      <li key={i.endpointId}>
-                        {i.provider}: {i.reason}
-                      </li>
-                    ))}
-                  </ul>
-                )}
+              <li key={f.id}>
+                <Link to={`/app/groups/${data.group.id}/functions/${f.id}`} className="font-mono text-ink hover:text-accent">
+                  {f.slug}
+                </Link>{' '}
+                is {READINESS_WORDS[f.readiness] ?? f.readiness}, {f.usableFailureDomains} of {f.totalFailureDomains} providers usable
+                {f.issues.length > 0 && <span className="text-ink-3"> ({f.issues.map((i) => `${i.provider}: ${i.reason}`).join('; ')})</span>}
               </li>
             ))}
-          </ul>
-        </Card>
-      )}
-      <Card title="Recent requests">
-        <RequestsTable query={`groupId=${data.group.id}&limit=10`} />
-      </Card>
+          </ol>
+        )}
+        <div className={`rounded-r-lg border-l-2 bg-surface-2 px-4 py-3 font-mono text-[13px] leading-relaxed text-ink-2 ${atRisk.length ? 'border-warn' : 'border-accent'}`}>
+          {published.length === 0
+            ? 'Propose functions from this group’s sources, review the mappings and tests, then publish to get a stable URL.'
+            : atRisk.length
+              ? 'A function without two independent providers has no real fallback. Connect another subscription you already hold, or arrange one independently. ark3 never acquires one for you.'
+              : 'Requests fall back only between this group’s own approved sources, within the attempt and deadline budget in Settings.'}
+        </div>
+      </div>
+
+      {/* Actions */}
+      <div className="flex flex-wrap gap-2">
+        <Button onClick={() => goTo('sources')}>
+          <Plus className="size-4" aria-hidden /> Add a source
+        </Button>
+        <Button onClick={() => goTo('functions')}>
+          <Sparkles className="size-4" aria-hidden /> Propose functions
+        </Button>
+        {published[0] && (
+          <Link
+            to={`/app/groups/${data.group.id}/functions/${published[0].id}`}
+            className="inline-flex min-h-9 items-center gap-2 rounded-md border border-line bg-surface px-3 text-sm font-medium hover:bg-surface-2"
+          >
+            <FlaskConical className="size-4" aria-hidden /> Test a function
+          </Link>
+        )}
+        <Button onClick={() => goTo('settings')}>
+          <SlidersHorizontal className="size-4" aria-hidden /> Routing policy
+        </Button>
+      </div>
+
+      <hr className="border-line" />
+      <Activity data={data} />
     </div>
+  )
+}
+
+interface AuditEvent {
+  action: string
+  target: string | null
+  detail: Record<string, unknown>
+  created_at: string
+  actor: string | null
+}
+
+const ACTION_TEXT: Record<string, string> = {
+  'group.created': 'Group created',
+  'group.updated': 'Group settings updated',
+  'group.source_added': 'Source added',
+  'group.source_removed': 'Source removed',
+  'function.drafted': 'Function drafted from sources',
+  'function.published': 'Function published',
+  'function.updated': 'Function settings updated',
+  'function.rolled_back': 'Function rolled back',
+  'function.unpublished': 'Function unpublished',
+}
+
+function Activity({ data }: { data: Detail }) {
+  const [filter, setFilter] = useState<'highlights' | 'all'>('highlights')
+  const targets = [data.group.id, ...data.functions.map((f) => f.id)].join(',')
+  const audit = useApi<{ events: AuditEvent[] }>(`/control/audit?targets=${targets}`)
+  const requests = useApi<{ requests: TraceRow[] }>(`/control/requests?groupId=${data.group.id}&limit=50`)
+
+  type Item = { at: string; kind: 'audit' | 'request'; node: React.ReactNode; tone: 'accent' | 'good' | 'warn' | 'bad' | 'neutral' }
+  const items: Item[] = [
+    ...(audit.data?.events ?? []).map((e) => ({
+      at: e.created_at,
+      kind: 'audit' as const,
+      tone: (e.action.includes('removed') || e.action.includes('unpublished') ? 'warn' : 'accent') as Item['tone'],
+      node: (
+        <>
+          <p className="font-medium">{ACTION_TEXT[e.action] ?? e.action}</p>
+          {e.actor && <p className="text-xs text-ink-3">by {e.actor}</p>}
+        </>
+      ),
+    })),
+    ...(requests.data?.requests ?? [])
+      .filter((r) => filter === 'all' || r.recovered || r.outcome === 'error')
+      .map((r) => ({
+        at: r.created_at,
+        kind: 'request' as const,
+        tone: (r.outcome === 'error' ? 'bad' : r.recovered ? 'warn' : 'good') as Item['tone'],
+        node: (
+          <>
+            <p className="font-medium">
+              <code className="text-[13px]">{r.function_slug}</code>{' '}
+              {r.outcome === 'error' ? `failed: ${r.error_code}` : r.recovered ? `recovered via ${r.served_by}` : `served by ${r.served_by}`}
+            </p>
+            <p className="text-xs text-ink-3">
+              {r.attempt_count} attempt{r.attempt_count === 1 ? '' : 's'} · {formatMs(r.duration_ms)} · <code>{r.request_id}</code>
+            </p>
+          </>
+        ),
+      })),
+  ].sort((a, b) => b.at.localeCompare(a.at))
+
+  const byDay = new Map<string, Item[]>()
+  for (const it of items) {
+    const day = new Date(it.at).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
+    byDay.set(day, [...(byDay.get(day) ?? []), it])
+  }
+  const dot = { accent: 'bg-accent-soft text-accent', good: 'bg-good/15 text-good', warn: 'bg-warn/15 text-warn', bad: 'bg-bad/15 text-bad', neutral: 'bg-surface-2 text-ink-3' }
+
+  return (
+    <section>
+      <div className="mb-6 flex flex-wrap items-center gap-2">
+        <h2 className="mr-auto font-semibold">Activity</h2>
+        <div className="w-40">
+        <Select aria-label="Activity filter" value={filter} onChange={(e) => setFilter(e.target.value as typeof filter)} className="py-1.5">
+          <option value="highlights">Highlights</option>
+          <option value="all">Everything</option>
+        </Select>
+        </div>
+        <Button
+          onClick={() => {
+            void audit.reload()
+            void requests.reload()
+          }}
+        >
+          <RefreshCw className="size-4" aria-hidden /> Refresh
+        </Button>
+      </div>
+      {audit.loading && !audit.data ? (
+        <Loading />
+      ) : items.length === 0 ? (
+        <p className="text-sm text-ink-3">Nothing to show yet.</p>
+      ) : (
+        <div className="space-y-8">
+          {[...byDay.entries()].map(([day, list]) => (
+            <div key={day}>
+              <p className="mb-4 text-sm text-ink-3">{day}</p>
+              <ol className="relative space-y-5 before:absolute before:top-2 before:bottom-2 before:left-[5.1rem] before:w-px before:bg-line">
+                {list.map((it, i) => (
+                  <li key={i} className="relative grid grid-cols-[3.5rem_1.75rem_1fr] items-start gap-3 text-sm">
+                    <time className="pt-0.5 text-right text-ink-3 tabular-nums">
+                      {new Date(it.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
+                    </time>
+                    <span className={`relative z-10 grid size-7 place-items-center rounded-md ${dot[it.tone]}`} aria-hidden>
+                      {it.kind === 'audit' ? <Settings2 className="size-3.5" /> : <Waypoints className="size-3.5" />}
+                    </span>
+                    <div className="min-w-0 pt-0.5">{it.node}</div>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          ))}
+        </div>
+      )}
+      <p className="mt-8 text-xs text-ink-3">
+        Successful first-try requests are hidden in Highlights. The full request log with attempt details is under each function’s Requests tab.
+      </p>
+    </section>
   )
 }
 

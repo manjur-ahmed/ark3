@@ -3,6 +3,7 @@ import { Badge, Button, Card, Code, ErrorText, Field, Input, Loading, PageHeader
 import { api, type GroupSummary } from '../lib/api'
 import { timeAgo, useAction, useApi } from '../lib/hooks'
 import { useSession } from '../lib/session'
+import { useCrumbs } from '../lib/chrome'
 
 interface Key {
   id: string
@@ -15,6 +16,7 @@ interface Key {
 }
 
 export function Account() {
+  useCrumbs([{ label: 'Account' }])
   const { me } = useSession()
   const keys = useApi<{ keys: Key[] }>('/control/keys')
   const groups = useApi<{ groups: GroupSummary[] }>('/control/groups')

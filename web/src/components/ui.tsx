@@ -192,10 +192,10 @@ export function Stat({ label, value, sub }: { label: string; value: ReactNode; s
 
 export function PageHeader({ title, description, actions }: { title: ReactNode; description?: ReactNode; actions?: ReactNode }) {
   return (
-    <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
+    <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
       <div className="min-w-0">
-        <h1 className="text-xl font-semibold">{title}</h1>
-        {description && <div className="mt-1 text-sm text-ink-2">{description}</div>}
+        <h1 className="font-display text-4xl leading-tight sm:text-[2.75rem]">{title}</h1>
+        {description && <div className="mt-2 text-sm text-ink-2">{description}</div>}
       </div>
       {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
     </div>

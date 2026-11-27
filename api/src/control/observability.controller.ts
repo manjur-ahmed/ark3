@@ -154,11 +154,20 @@ export class ObservabilityController {
   }
 
   @Get('audit')
-  async audit(@CurrentSession() s: Session) {
+  async audit(@CurrentSession() s: Session, @Query() query: Record<string, string>) {
+    // Optional ?targets=<uuid>,<uuid> narrows the log to one group and its functions.
+    const q = parse(z.object({ targets: z.string().max(2000).optional() }), query);
+    const targets = q.targets
+      ?.split(',')
+      .map((t) => t.trim())
+      .filter((t) => /^[0-9a-f-]{36}$/.test(t));
     return {
       events: await this.db.many(
-        `select action, target, detail, created_at from audit_events where workspace_id = $1 order by created_at desc limit 100`,
-        [s.workspaceId],
+        `select a.action, a.target, a.detail, a.created_at, u.email as actor
+           from audit_events a left join users u on u.id = a.actor_id
+          where a.workspace_id = $1 and ($2::text[] is null or a.target = any($2))
+          order by a.created_at desc limit 100`,
+        [s.workspaceId, targets?.length ? targets : null],
       ),
     };
   }

@@ -21,14 +21,14 @@ createRoot(document.getElementById('root')!).render(
     <SessionProvider>
       <BrowserRouter>
         <Routes>
+          <Route path="signin" element={<SignIn mode="signin" />} />
+          <Route path="signup" element={<SignIn mode="signup" />} />
           <Route element={<SiteLayout />}>
             <Route index element={<Landing />} />
             <Route path="pricing" element={<Pricing />} />
             <Route path="docs" element={<Docs />} />
             <Route path="security" element={<Security />} />
             <Route path="status" element={<Status />} />
-            <Route path="signin" element={<SignIn mode="signin" />} />
-            <Route path="signup" element={<SignIn mode="signup" />} />
             <Route path="*" element={<NotFound />} />
           </Route>
           <Route path="app" element={<AppLayout />}>

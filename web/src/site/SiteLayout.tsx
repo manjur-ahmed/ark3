@@ -44,7 +44,7 @@ export function SiteLayout() {
   )
 
   return (
-    <div className="theme-site flex min-h-screen flex-col">
+    <div className="theme-brand flex min-h-screen flex-col">
       <div className="px-3 pt-3">
         <Link
           to="/docs"

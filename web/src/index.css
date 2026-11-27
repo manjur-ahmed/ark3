@@ -61,9 +61,9 @@
   }
 }
 
-/* The public site is always dark navy + blue, whatever the OS theme. The
-   dashboard keeps following the system preference. */
-.theme-site {
+/* ark3 is always dark navy + blue (site and dashboard), whatever the OS
+   theme. Remove the class from a layout to fall back to the system theme. */
+.theme-brand {
   --bg: #060912;
   --surface: #0c1220;
   --surface-2: #121a2c;

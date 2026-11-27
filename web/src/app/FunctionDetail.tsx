@@ -1,6 +1,6 @@
-import { ArrowLeft } from 'lucide-react'
 import { useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { useParams } from 'react-router-dom'
+import { useCrumbs } from '../lib/chrome'
 import { Badge, Button, Card, Code, ErrorText, Field, Loading, PageHeader, ReadinessBadge, Tabs, Textarea } from '../components/ui'
 import { api, type FunctionHealth, type Policy } from '../lib/api'
 import { formatMicros, formatMs, timeAgo, useAction, useApi } from '../lib/hooks'
@@ -42,6 +42,8 @@ export function FunctionDetail() {
   const base = `/control/groups/${groupId}/functions/${functionId}`
   const { data, error, loading, setData } = useApi<FnDetail>(base)
   const [tab, setTab] = useState<'test' | 'sources' | 'schema' | 'requests' | 'settings'>('test')
+  const groupSlug = data?.function.url.split('/').slice(-2, -1)[0] ?? 'Group'
+  useCrumbs([{ label: 'Groups', to: '/app/groups' }, { label: groupSlug, to: `/app/groups/${groupId}?tab=functions` }, { label: data?.function.slug ?? '…' }])
 
   if (loading && !data) return <Loading />
   if (error) return <ErrorText>{error}</ErrorText>
@@ -50,9 +52,6 @@ export function FunctionDetail() {
 
   return (
     <>
-      <Link to={`/app/groups/${groupId}?tab=functions`} className="mb-3 inline-flex items-center gap-1 text-sm text-ink-2 hover:text-ink">
-        <ArrowLeft className="size-4" aria-hidden /> Back to group
-      </Link>
       <PageHeader
         title={<code>{fn.slug}</code>}
         description={`${data.operation.title} · ${data.operation.slug} v${data.operation.version} · config v${fn.config_version}`}

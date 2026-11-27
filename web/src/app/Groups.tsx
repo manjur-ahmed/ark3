@@ -2,20 +2,22 @@ import { Plus } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { CopyButton, Empty, ErrorText, Loading, PageHeader, ReadinessBadge } from '../components/ui'
 import type { GroupSummary } from '../lib/api'
+import { TopbarActions, useCrumbs } from '../lib/chrome'
 import { useApi } from '../lib/hooks'
 
 export function Groups() {
   const { data, error, loading } = useApi<{ groups: GroupSummary[] }>('/control/groups')
+  useCrumbs([{ label: 'Groups' }])
   return (
     <>
+      <TopbarActions>
+        <Link to="/app/groups/new" className="inline-flex min-h-8 items-center gap-1.5 rounded-md bg-accent px-3 text-sm font-medium text-accent-ink hover:opacity-90">
+          <Plus className="size-4" aria-hidden /> Create group
+        </Link>
+      </TopbarActions>
       <PageHeader
         title="Groups"
         description="Each group is a set of your imported APIs behind one stable base URL. Requests only ever fall back within the group."
-        actions={
-          <Link to="/app/groups/new" className="inline-flex min-h-9 items-center gap-2 rounded-md bg-accent px-3 text-sm font-medium text-accent-ink hover:opacity-90">
-            <Plus className="size-4" aria-hidden /> Create group
-          </Link>
-        }
       />
       <ErrorText>{error}</ErrorText>
       {loading && !data ? (

@@ -2,10 +2,12 @@ import { useState } from 'react'
 import { Badge, Button, Card, ErrorText, Field, Input, Loading, PageHeader, Select, Textarea } from '../components/ui'
 import { api, type Connection, type Platform } from '../lib/api'
 import { formatMicros, useAction, useApi } from '../lib/hooks'
+import { useCrumbs } from '../lib/chrome'
 
 const STATUS_TONE = { active: 'good', unverified: 'neutral', invalid: 'bad', revoked: 'bad' } as const
 
 export function Platforms() {
+  useCrumbs([{ label: 'Connected platforms' }])
   const platforms = useApi<{ platforms: Platform[] }>('/control/platforms')
   const conns = useApi<{ connections: Connection[] }>('/control/connections')
   if ((platforms.loading && !platforms.data) || (conns.loading && !conns.data)) return <Loading />

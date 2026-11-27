@@ -4,6 +4,7 @@ import { Button, Card, Empty, ErrorText, Field, Input, Loading, PageHeader } fro
 import { api, type Connection } from '../lib/api'
 import { useAction, useApi } from '../lib/hooks'
 import { useSession } from '../lib/session'
+import { useCrumbs } from '../lib/chrome'
 import { ProposalReview } from './ProposalReview'
 
 const slugify = (s: string) =>
@@ -17,6 +18,7 @@ const slugify = (s: string) =>
 const STEPS = ['Name', 'Sources', 'Review functions'] as const
 
 export function CreateGroup() {
+  useCrumbs([{ label: 'Groups', to: '/app/groups' }, { label: 'New group' }])
   const { me } = useSession()
   const navigate = useNavigate()
   const [step, setStep] = useState(0)

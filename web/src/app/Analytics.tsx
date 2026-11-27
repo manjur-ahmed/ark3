@@ -4,6 +4,7 @@ import { BarChart } from '../components/BarChart'
 import { Card, Empty, ErrorText, Loading, PageHeader, Select, Stat } from '../components/ui'
 import type { GroupSummary } from '../lib/api'
 import { formatMicros, formatMs, formatPct, useApi } from '../lib/hooks'
+import { useCrumbs } from '../lib/chrome'
 
 interface AnalyticsData {
   bucket: 'hour' | 'day'
@@ -42,6 +43,7 @@ function fill(series: AnalyticsData['series'], bucket: 'hour' | 'day', range: st
 }
 
 export function Analytics() {
+  useCrumbs([{ label: 'Analytics' }])
   const [range, setRange] = useState<'24h' | '7d' | '30d'>('24h')
   const [groupId, setGroupId] = useState('')
   const groups = useApi<{ groups: GroupSummary[] }>('/control/groups')
