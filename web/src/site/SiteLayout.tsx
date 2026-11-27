@@ -83,7 +83,7 @@ export function SiteLayout() {
       <main className="flex-1">
         <Outlet />
       </main>
-      <footer className="border-t border-line">
+      <footer className="snap-end border-t border-line">
         <div className="mx-auto grid max-w-6xl gap-6 px-4 py-10 text-sm text-ink-2 sm:grid-cols-[1fr_auto]">
           <div className="space-y-2">
             <Logo />
