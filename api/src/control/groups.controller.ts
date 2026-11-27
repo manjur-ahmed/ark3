@@ -1,0 +1,203 @@
+import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, UseGuards } from '@nestjs/common';
+import { z } from 'zod';
+import { ApiError, badRequest, conflict, notFound } from '../common/http-error';
+import { loadConfig } from '../config';
+import { GatewayCore } from '../core/gateway-core';
+import { Db } from '../db/db';
+import { DEFAULT_POLICY, parsePolicy } from '../routing/policy';
+import { audit, CurrentSession, parse, SessionGuard } from './session';
+import type { Session } from './session';
+
+export function slugify(name: string): string {
+  return name
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64)
+    .replace(/-+$/g, '');
+}
+
+const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
+const CreateGroup = z.object({
+  displayName: z.string().trim().min(1).max(80),
+  slug: z.string().max(64).regex(SLUG, 'lowercase letters, digits and single hyphens only').optional(),
+  endpointIds: z.array(z.string().uuid()).max(50).default([]),
+});
+
+const UpdateGroup = z.object({
+  displayName: z.string().trim().min(1).max(80).optional(),
+  slug: z.string().optional(),
+  policy: z.any().optional(),
+});
+
+export const READINESS_ORDER = ['unavailable', 'degraded', 'single', 'untested', 'redundant'] as const;
+
+@Controller('control/groups')
+@UseGuards(SessionGuard)
+export class GroupsController {
+  constructor(
+    private readonly db: Db,
+    private readonly core: GatewayCore,
+  ) {}
+
+  async ownedGroup(s: Session, id: string) {
+    const g = await this.db.one(`select * from groups where id = $1 and workspace_id = $2 and deleted_at is null`, [id, s.workspaceId]);
+    if (!g) throw notFound('Group not found');
+    return g;
+  }
+
+  private baseUrl(namespace: string, slug: string) {
+    return `${loadConfig().gatewayPublicUrl}/${namespace}/${slug}`;
+  }
+
+  async groupHealth(s: Session, groupId: string) {
+    const fns = await this.db.many(`select id, slug from group_functions where group_id = $1 and status = 'published'`, [groupId]);
+    if (!fns.length) return { readiness: 'no_functions' as const, functions: [] };
+    const functions = await Promise.all(fns.map(async (f) => ({ id: f.id, slug: f.slug, ...(await this.core.functionHealth(f.id, s.workspaceId)) })));
+    const worst = functions.map((f) => f.readiness).sort((a, b) => READINESS_ORDER.indexOf(a) - READINESS_ORDER.indexOf(b))[0];
+    return { readiness: worst, functions };
+  }
+
+  @Get()
+  async list(@CurrentSession() s: Session) {
+    const groups = await this.db.many(
+      `select g.id, g.display_name, g.slug, g.owner_namespace_id, g.created_at,
+              (select count(*)::int from group_sources gs where gs.group_id = g.id and gs.enabled) as source_count,
+              (select count(*)::int from group_functions gf where gf.group_id = g.id and gf.status = 'published') as function_count
+         from groups g where g.workspace_id = $1 and g.deleted_at is null order by g.created_at`,
+      [s.workspaceId],
+    );
+    return {
+      groups: await Promise.all(
+        groups.map(async (g) => ({
+          ...g,
+          base_url: this.baseUrl(g.owner_namespace_id, g.slug),
+          health: (await this.groupHealth(s, g.id)).readiness,
+        })),
+      ),
+    };
+  }
+
+  @Post()
+  async create(@CurrentSession() s: Session, @Body() body: unknown) {
+    const input = parse(CreateGroup, body);
+    const slug = input.slug ?? slugify(input.displayName);
+    if (!slug || !SLUG.test(slug)) throw badRequest('Could not derive a URL slug from that name; provide one');
+    const endpointIds = [...new Set(input.endpointIds)];
+    if (endpointIds.length) {
+      const owned = await this.db.one(`select count(*)::int as n from endpoints where id = any($1) and workspace_id = $2 and removed_at is null`, [
+        endpointIds,
+        s.workspaceId,
+      ]);
+      if (owned.n !== endpointIds.length) throw badRequest('One or more selected APIs are not imported in this workspace');
+    }
+    const group = await this.db
+      .tx(async (client) => {
+        const g = await client.query(
+          `insert into groups (workspace_id, owner_namespace_id, display_name, slug, policy) values ($1,$2,$3,$4,$5) returning id, slug, display_name`,
+          [s.workspaceId, s.publicId, input.displayName, slug, DEFAULT_POLICY],
+        );
+        for (const endpointId of endpointIds) {
+          await client.query(`insert into group_sources (group_id, endpoint_id) values ($1,$2)`, [g.rows[0].id, endpointId]);
+        }
+        return g.rows[0];
+      })
+      .catch((error: { code?: string }) => {
+        if (error.code === '23505') throw conflict(`A group with the URL slug "${slug}" already exists`, 'slug_taken');
+        throw error;
+      });
+    await audit(this.db, s, 'group.created', group.id, { slug });
+    return { group: { ...group, base_url: this.baseUrl(s.publicId, slug) } };
+  }
+
+  @Get(':id')
+  async get(@CurrentSession() s: Session, @Param('id', ParseUUIDPipe) id: string) {
+    const g = await this.ownedGroup(s, id);
+    const sources = await this.db.many(
+      `select gs.id, gs.enabled, gs.created_at, e.id as endpoint_id, e.name, e.method, e.path, e.cost_micros,
+              p.supplier, p.failure_domain, c.marketplace, c.label as connection_label, c.status as connection_status
+         from group_sources gs join endpoints e on e.id = gs.endpoint_id join providers p on p.id = e.provider_id
+         join connections c on c.id = e.connection_id
+        where gs.group_id = $1 and e.workspace_id = $2 and e.removed_at is null order by gs.created_at`,
+      [id, s.workspaceId],
+    );
+    const functions = await this.db.many(
+      `select gf.id, gf.slug, gf.operation, gf.operation_version, gf.status, gf.config_version, gf.published_at,
+              (select count(*)::int from function_candidates fc where fc.function_id = gf.id and fc.enabled) as candidate_count
+         from group_functions gf where gf.group_id = $1 order by gf.created_at`,
+      [id],
+    );
+    return {
+      group: {
+        id: g.id,
+        display_name: g.display_name,
+        slug: g.slug,
+        policy: parsePolicy(g.policy),
+        base_url: this.baseUrl(g.owner_namespace_id, g.slug),
+        created_at: g.created_at,
+      },
+      sources,
+      functions,
+      health: await this.groupHealth(s, id),
+    };
+  }
+
+  @Patch(':id')
+  async update(@CurrentSession() s: Session, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const g = await this.ownedGroup(s, id);
+    const input = parse(UpdateGroup, body);
+    if (input.slug !== undefined && input.slug !== g.slug) {
+      // Published URLs stay stable. Changing a slug needs an alias/migration
+      // flow so existing callers don't break; that isn't built yet.
+      throw new ApiError(422, 'slug_change_unsupported', 'URL slugs cannot be changed yet. Renaming the group only changes its display name.');
+    }
+    let policy = g.policy;
+    if (input.policy !== undefined) {
+      try {
+        policy = parsePolicy(input.policy, parsePolicy(g.policy));
+      } catch (error) {
+        throw badRequest((error as Error).message, 'invalid_policy');
+      }
+    }
+    await this.db.many(`update groups set display_name = $2, policy = $3 where id = $1`, [id, input.displayName ?? g.display_name, policy]);
+    await audit(this.db, s, 'group.updated', id, { displayName: input.displayName, policyChanged: input.policy !== undefined });
+    return this.get(s, id);
+  }
+
+  @Delete(':id')
+  async remove(@CurrentSession() s: Session, @Param('id', ParseUUIDPipe) id: string) {
+    await this.ownedGroup(s, id);
+    await this.db.many(`update groups set deleted_at = now() where id = $1`, [id]);
+    await audit(this.db, s, 'group.deleted', id);
+    return { deleted: true };
+  }
+
+  @Post(':id/sources')
+  async addSource(@CurrentSession() s: Session, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    await this.ownedGroup(s, id);
+    const { endpointId } = parse(z.object({ endpointId: z.string().uuid() }), body);
+    const e = await this.db.one(`select id from endpoints where id = $1 and workspace_id = $2 and removed_at is null`, [endpointId, s.workspaceId]);
+    if (!e) throw badRequest('That API is not imported in this workspace');
+    const row = await this.db.one(
+      `insert into group_sources (group_id, endpoint_id) values ($1,$2)
+       on conflict (group_id, endpoint_id) do update set enabled = true returning id`,
+      [id, endpointId],
+    );
+    await audit(this.db, s, 'group.source_added', id, { endpointId });
+    // Published functions are unchanged: a new source only becomes a
+    // candidate after a new proposal is reviewed and published.
+    return { source: row };
+  }
+
+  /** Removal takes effect for the very next dispatch (candidates are read per request). */
+  @Delete(':id/sources/:sourceId')
+  async removeSource(@CurrentSession() s: Session, @Param('id', ParseUUIDPipe) id: string, @Param('sourceId', ParseUUIDPipe) sourceId: string) {
+    await this.ownedGroup(s, id);
+    const row = await this.db.one(`update group_sources set enabled = false where id = $1 and group_id = $2 returning id`, [sourceId, id]);
+    if (!row) throw notFound('Source not found in this group');
+    await audit(this.db, s, 'group.source_removed', id, { sourceId });
+    return { removed: true };
+  }
+}

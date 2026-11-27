@@ -1,0 +1,192 @@
+openapi: 3.1.0
+info:
+  title: ark3 gateway
+  version: 0.1.0
+  description: |
+    Data-plane API. Each group function is a stable canonical endpoint:
+    `POST /{user_id}/{group_slug}/{function_name}`. The user ID is a public
+    namespace, never authentication. Upstream calls use only the customer's
+    own connected credentials.
+servers:
+  - url: https://api.ark3.io
+    description: Production (not yet deployed)
+  - url: http://localhost:3001
+    description: Local development
+security:
+  - gatewayKey: []
+paths:
+  /{user_id}/{group_slug}/get_post:
+    post:
+      summary: instagram.get_post v1.0
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/GroupSlug'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [shortcode]
+              properties:
+                shortcode: { type: string, pattern: '^[A-Za-z0-9_-]{5,64}$' }
+      responses:
+        '200':
+          description: Contract-valid response
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data: { $ref: '#/components/schemas/InstagramPost' }
+                  meta: { $ref: '#/components/schemas/Meta' }
+        default: { $ref: '#/components/responses/Error' }
+  /{user_id}/{group_slug}/get_profile:
+    post:
+      summary: instagram.get_profile v1.0
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/GroupSlug'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [username]
+              properties:
+                username: { type: string, pattern: '^[A-Za-z0-9._]{1,30}$' }
+      responses:
+        '200':
+          description: Contract-valid response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/InstagramProfile' }
+                  meta: { $ref: '#/components/schemas/Meta' }
+        default: { $ref: '#/components/responses/Error' }
+  /{user_id}/{group_slug}/get_video:
+    post:
+      summary: tiktok.get_video v1.0
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/GroupSlug'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [video_id]
+              properties:
+                video_id: { type: string, pattern: '^[0-9]{5,25}$' }
+      responses:
+        '200':
+          description: Contract-valid response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/TikTokVideo' }
+                  meta: { $ref: '#/components/schemas/Meta' }
+        default: { $ref: '#/components/responses/Error' }
+components:
+  securitySchemes:
+    gatewayKey:
+      type: http
+      scheme: bearer
+      description: Gateway key (`ark3_` + 40 chars). Shown once; stored hashed.
+  parameters:
+    UserId:
+      name: user_id
+      in: path
+      required: true
+      schema: { type: string, pattern: '^usr_[a-z0-9]{10,32}$' }
+    GroupSlug:
+      name: group_slug
+      in: path
+      required: true
+      schema: { type: string, pattern: '^[a-z0-9]+(-[a-z0-9]+)*$' }
+  schemas:
+    Meta:
+      type: object
+      required: [request_id, schema_version, attempts, cached]
+      properties:
+        request_id: { type: string }
+        schema_version: { type: string }
+        provider: { type: string, description: Omitted when the group hides provider names }
+        attempts: { type: integer, minimum: 1 }
+        cached: { type: boolean }
+    InstagramPost:
+      type: object
+      required: [shortcode, author]
+      properties:
+        id: { type: [string, 'null'] }
+        shortcode: { type: string, description: Always equals the requested shortcode }
+        caption: { type: [string, 'null'] }
+        like_count: { type: [integer, 'null'], minimum: 0 }
+        comment_count: { type: [integer, 'null'], minimum: 0 }
+        published_at: { type: [string, 'null'], format: date-time }
+        author:
+          type: object
+          required: [username]
+          properties:
+            username: { type: string }
+    InstagramProfile:
+      type: object
+      required: [username]
+      properties:
+        username: { type: string }
+        display_name: { type: [string, 'null'] }
+        bio: { type: [string, 'null'] }
+        follower_count: { type: [integer, 'null'], minimum: 0 }
+        following_count: { type: [integer, 'null'], minimum: 0 }
+        post_count: { type: [integer, 'null'], minimum: 0 }
+        public_profile_url: { type: [string, 'null'], format: uri }
+        is_private: { type: [boolean, 'null'] }
+    TikTokVideo:
+      type: object
+      required: [id, author]
+      properties:
+        id: { type: string }
+        description: { type: [string, 'null'] }
+        play_count: { type: [integer, 'null'], minimum: 0 }
+        like_count: { type: [integer, 'null'], minimum: 0 }
+        published_at: { type: [string, 'null'], format: date-time }
+        author:
+          type: object
+          required: [username]
+          properties:
+            username: { type: string }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, request_id, retryable]
+          properties:
+            code:
+              type: string
+              enum: [invalid_input, invalid_gateway_key, namespace_forbidden, group_forbidden, group_not_found, function_not_found, not_found,
+                     rate_limited, quota_exceeded, state_unavailable, upstream_failed, no_eligible_provider, deadline_exceeded]
+            message: { type: string }
+            request_id: { type: string }
+            retryable: { type: boolean }
+  responses:
+    Error:
+      description: |
+        400 invalid input (no upstream call) · 401 invalid key · 403 namespace/group denial ·
+        404 unknown group/function, or absence confirmed by independent providers ·
+        429 gateway rate limit/quota · 502 no valid upstream response ·
+        503 no eligible provider · 504 overall deadline
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }

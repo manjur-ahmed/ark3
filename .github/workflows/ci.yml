@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: api
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ark3
+          POSTGRES_PASSWORD: ark3
+          POSTGRES_DB: ark3
+        ports: ["5434:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6380:6379"]
+    env:
+      DATABASE_URL: postgres://ark3:ark3@localhost:5434/ark3
+      REDIS_URL: redis://localhost:6380
+      ARK3_MOCK_UPSTREAM_URL: http://localhost:4010
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: api/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - name: End-to-end acceptance run
+        run: |
+          export ARK3_SESSION_SECRET=$(node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))")
+          export ARK3_DEV_SECRETS_KEY=$(node -e "console.log(require('crypto').randomBytes(32).toString('base64'))")
+          npm run migrate && npm run build
+          node mock/server.mjs & node dist/main-control.js & node dist/main-gateway.js &
+          npx --yes wait-on -t 30000 tcp:127.0.0.1:3000 tcp:127.0.0.1:3001 tcp:127.0.0.1:4010
+          npm run e2e
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run build

@@ -1,0 +1,41 @@
+name: Deploy web
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "web/**"
+      - ".github/workflows/deploy-web.yml"
+  workflow_dispatch: {}
+
+permissions:
+  id-token: write # OIDC, no stored AWS keys
+  contents: read
+
+jobs:
+  deploy:
+    # The deploy role only trusts main (infra/cicd.tf). Skipped until the
+    # repo variables exist (see README).
+    if: github.ref == 'refs/heads/main' && vars.ARK3_GITHUB_DEPLOY_ROLE_ARN != ''
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      # Holding page: the API isn't deployed yet, so the dashboard is off.
+      - run: npm run build
+        env:
+          VITE_DASHBOARD: "off"
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.ARK3_GITHUB_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.ARK3_AWS_REGION }}
+      - run: aws s3 sync dist/ s3://${{ vars.ARK3_S3_BUCKET }} --delete
+      - run: aws cloudfront create-invalidation --distribution-id ${{ vars.ARK3_CLOUDFRONT_DISTRIBUTION_ID }} --paths "/*"
