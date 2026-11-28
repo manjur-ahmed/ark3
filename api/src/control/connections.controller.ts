@@ -58,6 +58,13 @@ const ManualImport = z.object({
     .refine((h) => Object.keys(h).every((k) => HEADER_NAME.test(k) && !FORBIDDEN_STATIC_HEADERS.test(k)), 'header name not allowed'),
   costMicros: z.number().int().min(0).nullable().default(null),
   quotaNote: z.string().max(200).optional(),
+  /** Example request from the marketplace docs: query values and/or a JSON body. Used for the consented sample call. */
+  sampleRequest: z
+    .object({
+      query: z.record(z.string().regex(/^[A-Za-z0-9_.-]{1,64}$/), z.string().max(500)).default({}),
+      body: z.record(z.string(), z.unknown()).optional(),
+    })
+    .optional(),
   /** Optional deterministic mapping for one canonical operation, validated against a fixture. */
   mapping: z
     .object({
@@ -67,6 +74,20 @@ const ManualImport = z.object({
     })
     .optional(),
 });
+
+/** Example request for a synthetic mock subscription, derived from its template's fixture. */
+function sampleRequestFromTemplate(key: string) {
+  const t = templateByKey(key);
+  if (!t) return null;
+  const sample: { query: Record<string, string>; body?: Record<string, string>; pathParams: Record<string, string> } = { query: {}, pathParams: {} };
+  for (const p of t.mapping.request.params) {
+    const v = t.fixture.input[p.from];
+    if (p.in === 'query') sample.query[p.name] = v;
+    else if (p.in === 'path') sample.pathParams[p.name] = v;
+    else if (p.in === 'body') sample.body = { ...(sample.body ?? {}), [p.name]: v };
+  }
+  return sample;
+}
 
 @Controller('control')
 @UseGuards(SessionGuard)
@@ -170,9 +191,9 @@ export class ConnectionsController {
       if (exists) continue;
       const provider = await this.upsertProvider(s.workspaceId, sub.supplier, sub.failureDomain);
       await this.db.many(
-        `insert into endpoints (workspace_id, connection_id, provider_id, name, method, base_url, path, template_key, cost_micros)
-         values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-        [s.workspaceId, id, provider, sub.name, sub.method, origin, sub.path, sub.template, sub.costMicros],
+        `insert into endpoints (workspace_id, connection_id, provider_id, name, method, base_url, path, template_key, cost_micros, sample_request)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+        [s.workspaceId, id, provider, sub.name, sub.method, origin, sub.path, sub.template, sub.costMicros, sampleRequestFromTemplate(sub.template)],
       );
       imported++;
     }
@@ -231,8 +252,8 @@ export class ConnectionsController {
     }
     const provider = await this.upsertProvider(s.workspaceId, input.supplier, input.failureDomain ?? input.supplier.toLowerCase());
     const row = await this.db.one(
-      `insert into endpoints (workspace_id, connection_id, provider_id, name, method, base_url, path, static_headers, cost_micros, quota_note, draft_mapping)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) returning id, name`,
+      `insert into endpoints (workspace_id, connection_id, provider_id, name, method, base_url, path, static_headers, cost_micros, quota_note, draft_mapping, sample_request)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) returning id, name`,
       [
         s.workspaceId,
         conn.id,
@@ -245,6 +266,7 @@ export class ConnectionsController {
         input.costMicros,
         input.quotaNote ?? null,
         input.mapping ? { ...input.mapping, operationVersion: latestOperation(input.mapping.operation)!.version } : null,
+        input.sampleRequest ?? null,
       ],
     );
     await audit(this.db, s, 'endpoint.imported', row.id, { connectionId: conn.id });

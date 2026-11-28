@@ -92,9 +92,11 @@ async function main() {
   console.log('\nAccount and connection');
   const u1 = new Client();
   const signup = await u1.post('/auth/signup', { email: `e2e-${stamp}@example.com`, password: 'correct horse battery' });
-  check('signup issues a public user id and a one-time gateway key', signup.status === 201 && /^usr_/.test(signup.body.user.publicId) && /^ark3_/.test(signup.body.gatewayKey), signup.body);
+  check('signup issues a public user id and no gateway key (keys are per group)', signup.status === 201 && /^usr_/.test(signup.body.user.publicId) && !signup.body.gatewayKey, signup.body);
   const ns = signup.body.user.publicId;
-  const key1 = signup.body.gatewayKey;
+  const allKey = await u1.post('/control/keys', { name: 'All groups', groups: 'all' });
+  const key1 = allKey.body.secret;
+  const keyResponseIndex = transcript.length - 1;
 
   const platforms = (await u1.get('/control/platforms')).body.platforms;
   const byM = Object.fromEntries(platforms.map((p) => [p.marketplace, p]));
@@ -112,8 +114,44 @@ async function main() {
   check('credential is masked', list.secret === `••••${MOCK_SECRET.slice(-4)}` && !JSON.stringify(list).includes(MOCK_SECRET));
   const ep = Object.fromEntries(list.endpoints.map((e) => [e.name.split(' - ')[0].replace('Provider ', '') + (e.name.includes('Profile') ? '.profile' : e.name.includes('TikTok') ? '.video' : '.post'), e.id]));
 
+  console.log('\nOnboarding: normalise, example payload, draft test, group key');
+  const onb = await u1.get('/control/onboarding');
+  check('onboarding status counts connections', onb.body.connections === 1 && onb.body.groups === 0, onb.body);
+  const og = await u1.post('/control/groups', { displayName: 'Onboarding demo', endpointIds: [ep['A.post'], ep['B.post']] });
+  const ogId = og.body.group.id;
+  const ogDetail = (await u1.get(`/control/groups/${ogId}`)).body;
+  const srcA = ogDetail.sources.find((x) => x.supplier === 'Mock Provider A');
+  const srcB = ogDetail.sources.find((x) => x.supplier === 'Mock Provider B');
+  const c0n = await calls();
+  const noConsent = await u1.post(`/control/groups/${ogId}/sources/${srcA.id}/normalise`, { consent: false });
+  check('normalising needs explicit consent before any upstream call', noConsent.status === 422 && noConsent.body.error.code === 'consent_required' && (await calls()).a === c0n.a, noConsent.body);
+  const norm = await u1.post(`/control/groups/${ogId}/sources/${srcA.id}/normalise`, { consent: true });
+  check('a consented sample call makes exactly one upstream request', (await calls()).a === c0n.a + 1);
+  check('normalisation returns a validated draft mapping', norm.status === 200 && norm.body.valid && norm.body.operation?.slug === 'instagram.get_post', norm.body);
+  check('provenance records where the mapping came from', ['ai', 'template'].includes(norm.body.provenance?.kind) && norm.body.provenance?.sampleSource === 'live_call');
+  const pasted = await u1.post(`/control/groups/${ogId}/sources/${srcB.id}/normalise`, {
+    sampleResponse: { data: { code: 'fixture001', text: 'x', like_count: 1, user: { handle: 'u' } } },
+  });
+  check('a pasted sample works without any upstream call', pasted.status === 200 && pasted.body.provenance?.sampleSource === 'pasted' && (await calls()).b === c0n.b, pasted.body);
+  const badExample = await u1.post(`/control/groups/${ogId}/functions`, { operation: 'instagram.get_post', groupSourceIds: [srcA.id], exampleInput: { shortcode: 'no spaces!' } });
+  check('an invalid example payload is rejected', badExample.status === 400 && badExample.body.error.code === 'invalid_example');
+  const draft = await u1.post(`/control/groups/${ogId}/functions`, { operation: 'instagram.get_post', groupSourceIds: [srcA.id, srcB.id], exampleInput: { shortcode: 'example123' } });
+  const dfn = draft.body.function.id;
+  const draftTest = await u1.post(`/control/groups/${ogId}/functions/${dfn}/test`, { input: { shortcode: 'example123' }, draft: true });
+  check('a draft can be tested before publishing', draftTest.status === 200 && draftTest.body.status === 200, draftTest.body);
+  const unpub = await gw(`/${ns}/onboarding-demo/get_post`, key1, { shortcode: 'example123' });
+  check('the draft is not reachable through the gateway yet', unpub.status === 404);
+  const edited = await u1.patch(`/control/groups/${ogId}/functions/${dfn}`, { exampleInput: { shortcode: 'edited123' } });
+  check('the example payload is editable', edited.body.function?.example_input?.shortcode === 'edited123', edited.body.function);
+  const gkey = await u1.post('/control/keys', { name: 'Onboarding demo key', groups: [ogId] });
+  await u1.post(`/control/groups/${ogId}/functions/${dfn}/publish`);
+  const live = await gw(`/${ns}/onboarding-demo/get_post`, gkey.body.secret, { shortcode: 'edited123' });
+  check('after publishing, the group key calls the function', live.status === 200 && live.body.data?.shortcode === 'edited123', live.body);
+  await u1.del(`/control/groups/${ogId}`);
+  await resetRoutingState();
+
   console.log('\nGroups and functions');
-  const g1 = await u1.post('/control/groups', { displayName: 'Instagram APIs', endpointIds: [ep['A.post'], ep['A.profile'], ep['B.post'], ep['C.profile']] });
+  const g1 =await u1.post('/control/groups', { displayName: 'Instagram APIs', endpointIds: [ep['A.post'], ep['A.profile'], ep['B.post'], ep['C.profile']] });
   check('group gets a URL slug from its name', g1.body.group?.slug === 'instagram-apis', g1.body);
   check('duplicate slug is rejected', (await u1.post('/control/groups', { displayName: 'Instagram APIs' })).status === 409);
   const g1id = g1.body.group.id;
@@ -182,7 +220,8 @@ async function main() {
 
   const u2 = new Client();
   const s2 = await u2.post('/auth/signup', { email: `e2e-other-${stamp}@example.com`, password: 'another long password' });
-  r = await gw(POST, s2.body.gatewayKey, { shortcode: 'example123' });
+  const otherKey = (await u2.post('/control/keys', { name: 'k', groups: 'all' })).body.secret;
+  r = await gw(POST, otherKey, { shortcode: 'example123' });
   check("another tenant's key is refused for this namespace", r.status === 403 && r.body.error.code === 'namespace_forbidden', r.body);
   check("another tenant cannot read this tenant's groups", (await u2.get(`/control/groups/${g1id}`)).status === 404);
   check("another tenant cannot test this tenant's connection", (await u2.post(`/control/connections/${conn.body.connection.id}/test`)).status === 404);
@@ -268,7 +307,7 @@ async function main() {
   console.log('\nSecrets');
   const auditLog = await u1.get('/control/audit');
   check('the upstream credential never appears in any API response', !transcript.some((t) => t.includes(MOCK_SECRET)) && !JSON.stringify(auditLog.body).includes(MOCK_SECRET));
-  check('no gateway key appears in later responses', !transcript.slice(2).some((t) => t.includes(key1)));
+  check('no gateway key appears in later responses', !transcript.slice(keyResponseIndex + 1).some((t) => t.includes(key1)));
 
   console.log(`\n${passed} passed, ${failures.length} failed`);
   await redis.quit();

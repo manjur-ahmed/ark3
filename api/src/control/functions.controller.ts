@@ -6,7 +6,7 @@ import { ApiError, badRequest, notFound } from '../common/http-error';
 import { loadConfig } from '../config';
 import { GatewayCore } from '../core/gateway-core';
 import { Db } from '../db/db';
-import { getOperation, inputJsonSchema, latestOperation, outputJsonSchema } from '../operations/registry';
+import { getOperation, inputJsonSchema, latestOperation, outputJsonSchema, validateInput } from '../operations/registry';
 import { effectivePolicy, parsePolicy } from '../routing/policy';
 import { GroupsController } from './groups.controller';
 import { mappingSourceFor, proposeForGroup, testMapping } from './proposer';
@@ -19,10 +19,13 @@ const CreateDraft = z.object({
   operation: z.string(),
   slug: z.string().max(64).regex(FN_SLUG).optional(),
   groupSourceIds: z.array(z.string().uuid()).min(1).max(20),
+  /** Editable example request body, validated against the contract. */
+  exampleInput: z.record(z.string(), z.string()).optional(),
 });
 
 const UpdateFunction = z.object({
   policyOverride: z.any().optional(),
+  exampleInput: z.record(z.string(), z.string()).optional(),
   candidates: z
     .array(z.object({ id: z.string().uuid(), priority: z.number().int().min(0).max(1000).optional(), enabled: z.boolean().optional() }))
     .optional(),
@@ -66,6 +69,10 @@ export class FunctionsController {
     const op = latestOperation(input.operation);
     if (!op) throw badRequest('Unknown canonical operation');
     const slug = input.slug ?? op.functionSlug;
+    if (input.exampleInput) {
+      const check = validateInput(op, input.exampleInput);
+      if (!check.ok) throw badRequest(`Example payload: ${check.message}`, 'invalid_example');
+    }
     const sources = await this.db.many(
       `select gs.id as group_source_id, e.id, e.template_key, e.draft_mapping
          from group_sources gs join endpoints e on e.id = gs.endpoint_id and e.workspace_id = $3 and e.removed_at is null
@@ -87,10 +94,13 @@ export class FunctionsController {
       if (!fn) {
         fn = (
           await client.query(
-            `insert into group_functions (group_id, slug, operation, operation_version, status, config_version) values ($1,$2,$3,$4,'draft',0) returning *`,
-            [groupId, slug, op.slug, op.version],
+            `insert into group_functions (group_id, slug, operation, operation_version, status, config_version, example_input) values ($1,$2,$3,$4,'draft',0,$5) returning *`,
+            [groupId, slug, op.slug, op.version, input.exampleInput ? JSON.stringify(input.exampleInput) : null],
           )
         ).rows[0];
+      }
+      if (existing.rows[0] && input.exampleInput) {
+        await client.query(`update group_functions set example_input = $2 where id = $1`, [fn.id, JSON.stringify(input.exampleInput)]);
       }
       const added: string[] = [];
       for (const src of sources) {
@@ -185,6 +195,13 @@ export class FunctionsController {
   ) {
     await this.ownedFunction(s, groupId, functionId);
     const input = parse(UpdateFunction, body);
+    if (input.exampleInput !== undefined) {
+      const current = await this.ownedFunction(s, groupId, functionId);
+      const op = getOperation(current.operation, current.operation_version)!;
+      const check = validateInput(op, input.exampleInput);
+      if (!check.ok) throw badRequest(`Example payload: ${check.message}`, 'invalid_example');
+      await this.db.many(`update group_functions set example_input = $2 where id = $1`, [functionId, JSON.stringify(input.exampleInput)]);
+    }
     if (input.policyOverride !== undefined) {
       if (input.policyOverride !== null) {
         try {
@@ -333,11 +350,12 @@ export class FunctionsController {
     @Body() body: unknown,
   ) {
     await this.ownedFunction(s, groupId, functionId);
-    const fn = await this.core.loadFunction(functionId, s.workspaceId);
-    if (!fn) throw new ApiError(422, 'not_published', 'Publish the function before testing it');
+    // draft: true tests unpublished candidates before publishing (onboarding step 7).
+    const { input, draft } = parse(z.object({ input: z.any(), draft: z.boolean().default(false) }), body);
+    const fn = await this.core.loadFunction(functionId, s.workspaceId, draft);
+    if (!fn) throw new ApiError(422, 'not_published', 'Publish the function before testing it, or test the draft');
     const requestId = newRequestId();
-    const { input } = parse(z.object({ input: z.any() }), body);
-    const result = await this.core.execute(fn, input, requestId, null);
+    const result = await this.core.execute(fn, input, requestId, null, draft);
     return {
       status: result.status,
       body: result.body,

@@ -17,7 +17,7 @@ export interface MappingSource {
   operationVersion: string;
   mapping: AdapterMapping;
   fixture: { input: Record<string, string>; response: unknown };
-  provenance: { kind: 'template' | 'customer'; ref: string };
+  provenance: { kind: 'template' | 'customer' | 'ai'; ref?: string; [k: string]: unknown };
 }
 
 export function mappingSourceFor(endpoint: { template_key: string | null; draft_mapping: any; id: string }): MappingSource | null {
@@ -37,7 +37,7 @@ export function mappingSourceFor(endpoint: { template_key: string | null; draft_
       operationVersion: d.operationVersion ?? '1.0',
       mapping: d.mapping,
       fixture: d.fixture,
-      provenance: { kind: 'customer', ref: endpoint.id },
+      provenance: d.provenance ?? { kind: 'customer', ref: endpoint.id },
     };
   }
   return null;

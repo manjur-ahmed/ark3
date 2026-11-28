@@ -26,7 +26,7 @@ export interface PublishedFunction {
  * Read from Postgres on every request so that removing a source or revoking
  * a connection takes effect for the very next dispatch.
  */
-export async function loadCandidates(db: Db, functionId: string, workspaceId: string): Promise<RouteCandidate[]> {
+export async function loadCandidates(db: Db, functionId: string, workspaceId: string, includeDrafts = false): Promise<RouteCandidate[]> {
   const rows = await db.many(
     `select fc.id as candidate_id, fc.priority, e.id as endpoint_id, e.method, e.base_url, e.path, e.static_headers,
             e.cost_micros, c.id as connection_id, c.status as connection_status, c.marketplace,
@@ -37,9 +37,10 @@ export async function loadCandidates(db: Db, functionId: string, workspaceId: st
        join endpoints e on e.id = gs.endpoint_id and e.enabled and e.removed_at is null and e.workspace_id = $2
        join connections c on c.id = e.connection_id and c.workspace_id = $2
        join providers p on p.id = e.provider_id and p.workspace_id = $2
-       join adapter_versions av on av.id = fc.adapter_version_id and av.status = 'approved' and av.workspace_id = $2
-      where fc.function_id = $1 and fc.enabled`,
-    [functionId, workspaceId],
+       join adapter_versions av on av.id = fc.adapter_version_id and av.workspace_id = $2
+        and (av.status = 'approved' or ($3 and av.status = 'draft'))
+      where fc.function_id = $1 and (fc.enabled or $3)`,
+    [functionId, workspaceId, includeDrafts],
   );
   return rows.map((r) => ({
     candidateId: r.candidate_id,
@@ -71,9 +72,17 @@ export class GatewayCore {
     });
   }
 
-  private async send(c: RouteCandidate, req: UpstreamRequest, timeoutMs: number): Promise<HttpResult> {
+  private send(c: RouteCandidate, req: UpstreamRequest, timeoutMs: number): Promise<HttpResult> {
+    return this.sendWithConnection(c.connectionId, req, timeoutMs);
+  }
+
+  /**
+   * Send one upstream request with a connection's credentials, after the SSRF
+   * checks. Used by routing and by the consented onboarding sample call.
+   */
+  async sendWithConnection(connectionId: string, req: UpstreamRequest, timeoutMs: number): Promise<HttpResult> {
     const config = loadConfig();
-    const conn = await this.db.one(`select marketplace, secret_ciphertext, auth_config, status from connections where id = $1`, [c.connectionId]);
+    const conn = await this.db.one(`select marketplace, secret_ciphertext, auth_config, status from connections where id = $1`, [connectionId]);
     // Fail closed if the connection vanished or was revoked mid-request.
     if (!conn || conn.status === 'revoked' || conn.status === 'invalid' || !conn.secret_ciphertext) {
       return { status: 401, quotaHeaders: {}, durationMs: 0 };
@@ -105,12 +114,12 @@ export class GatewayCore {
     }
   }
 
-  async loadFunction(functionId: string, workspaceId: string): Promise<PublishedFunction | undefined> {
+  async loadFunction(functionId: string, workspaceId: string, allowDraft = false): Promise<PublishedFunction | undefined> {
     const row = await this.db.one(
       `select gf.id, gf.slug, gf.operation, gf.operation_version, gf.policy_override, g.id as group_id, g.policy
          from group_functions gf join groups g on g.id = gf.group_id
-        where gf.id = $1 and g.workspace_id = $2 and g.deleted_at is null and gf.status = 'published'`,
-      [functionId, workspaceId],
+        where gf.id = $1 and g.workspace_id = $2 and g.deleted_at is null and (gf.status = 'published' or $3)`,
+      [functionId, workspaceId, allowDraft],
     );
     if (!row) return undefined;
     const operation = getOperation(row.operation, row.operation_version);
@@ -119,7 +128,7 @@ export class GatewayCore {
   }
 
   /** Validate, route and persist one logical request. */
-  async execute(fn: PublishedFunction, body: unknown, requestId: string, gatewayKeyId: string | null): Promise<RouteResult> {
+  async execute(fn: PublishedFunction, body: unknown, requestId: string, gatewayKeyId: string | null, includeDrafts = false): Promise<RouteResult> {
     const started = Date.now();
     const input = validateInput(fn.operation, body);
     let result: RouteResult;
@@ -135,7 +144,7 @@ export class GatewayCore {
         estimatedCostMicros: 0,
       };
     } else {
-      const candidates = await loadCandidates(this.db, fn.id, fn.workspaceId);
+      const candidates = await loadCandidates(this.db, fn.id, fn.workspaceId, includeDrafts);
       result = await this.router.route({
         requestId,
         workspaceId: fn.workspaceId,

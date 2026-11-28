@@ -1,7 +1,7 @@
 import { Body, Controller, Get, HttpCode, Inject, Post, Req, Res, UseGuards } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { hashPassword, newGatewayKey, newPublicUserId, signSession, verifyPassword } from '../common/crypto';
+import { hashPassword, newPublicUserId, signSession, verifyPassword } from '../common/crypto';
 import { ApiError } from '../common/http-error';
 import { loadConfig } from '../config';
 import { STATE_STORE } from '../core/core.module';
@@ -46,7 +46,6 @@ export class AuthController {
     const { email, password } = parse(Credentials, body);
     await this.throttle(req, email);
     const passwordHash = await hashPassword(password);
-    const key = newGatewayKey();
     const created = await this.db
       .tx(async (client) => {
         const ws = await client.query(`insert into workspaces (name) values ($1) returning id`, [`${email.split('@')[0]}'s workspace`]);
@@ -56,11 +55,6 @@ export class AuthController {
           passwordHash,
         ]);
         await client.query(`insert into memberships (workspace_id, user_id, role) values ($1,$2,'owner')`, [ws.rows[0].id, user.rows[0].id]);
-        await client.query(`insert into gateway_keys (workspace_id, name, prefix, key_hash) values ($1,'Default key',$2,$3)`, [
-          ws.rows[0].id,
-          key.prefix,
-          key.hash,
-        ]);
         await client.query(`insert into audit_events (workspace_id, actor_id, action) values ($1,$2,'user.signup')`, [
           ws.rows[0].id,
           user.rows[0].id,
@@ -72,8 +66,8 @@ export class AuthController {
         throw error;
       });
     this.setSession(reply, created.userId, created.workspaceId);
-    // The gateway key is shown exactly once; only its hash is stored.
-    return { user: { email, publicId: created.publicId }, gatewayKey: key.key };
+    // No gateway key yet: each group gets its own scoped key during onboarding.
+    return { user: { email, publicId: created.publicId } };
   }
 
   @Post('login')
