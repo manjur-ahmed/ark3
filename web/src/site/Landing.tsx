@@ -141,7 +141,7 @@ interface Feature {
 
 const FEATURES: Feature[] = [
   {
-    title: 'Your service powered by the best API',
+    title: 'Always be powered by the best API',
     body: 'On API marketplaces, the “best” API keeps changing: providers go into maintenance, slow down or change their responses. ark3 keeps ranking the APIs you subscribe to on valid responses, speed and cost, and sends every request to whichever is best right now.',
     visual: (
       <WindowChrome title="get_post · live ranking">
@@ -325,7 +325,7 @@ function Features() {
 const PILLARS = [
   {
     title: 'Your key (BYOK)',
-    body: 'Connect the marketplace accounts you already pay for. Every request runs on your own key and plan, your billing stays with the provider, and we never resell access.',
+    body: 'Connect the marketplace accounts you already pay for. Every request runs on your own key and plan, and your billing stays with the provider. Your key is encrypted at rest, never logged or shared, and only ever shown masked.',
   },
   {
     title: 'Automate Incident Responses',
@@ -380,10 +380,8 @@ function Cta() {
               </span>
             ))}
           </div>
-          <h2 className="font-display mx-auto max-w-3xl text-3xl leading-[1.08] text-balance sm:text-5xl">Stop writing one&#8209;off adapters.</h2>
-          <p className="mx-auto mt-4 max-w-xl text-base text-ink-2">
-            Starting with permitted public Instagram and TikTok lookups, with more read-only data categories as they’re validated.
-          </p>
+          <h2 className="font-display mx-auto max-w-3xl text-3xl leading-[1.08] text-balance sm:text-5xl">One router to rule them all</h2>
+          <p className="mx-auto mt-4 max-w-xl text-base text-ink-2">Starting from $10/month. Cancel anytime.</p>
           <div className="mt-10 flex flex-wrap justify-center gap-3">
             <Link to={primaryHref} className="inline-flex items-center gap-2 rounded-full bg-white px-6 py-3 text-sm font-semibold text-[#06101d] hover:bg-white/90">
               {primaryLabel} <ArrowRight className="size-4" aria-hidden />
