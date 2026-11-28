@@ -9,6 +9,7 @@ import type { CustomOperationRow } from '../operations/registry';
 import { designFunctions, DESIGN_PROMPT_VERSION, DesignEndpoint } from './ai-designer';
 import { MIN_CONFIDENCE, openAiConfig, PROMPT_VERSION, proposeWithOpenAi, sampleHash } from './ai-mapper';
 import { DEFAULT_POLICY } from '../routing/policy';
+import { FunctionsController } from './functions.controller';
 import { slugify } from './groups.controller';
 import { testMapping } from './proposer';
 import { fetchListing, ListingError, parseLink, sampleRequestFor } from './rapidapi-listing';
@@ -52,7 +53,62 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promis
 @Controller('control/quickstart')
 @UseGuards(SessionGuard)
 export class QuickstartController {
-  constructor(private readonly db: Db) {}
+  constructor(
+    private readonly db: Db,
+    private readonly functions: FunctionsController,
+  ) {}
+
+  /**
+   * Start building a group's functions in the background (onboarding: the
+   * customer adds the code snippet meanwhile). Poll GET /control/groups/:id
+   * for build_status. In-process for now; production needs a job queue.
+   */
+  @Post('build')
+  @HttpCode(202)
+  async build(@CurrentSession() s: Session, @Body() body: unknown) {
+    const input = parse(DesignBody.extend({ groupId: z.string().uuid() }), body);
+    const group = await this.db.one(
+      `update groups set build_status = 'building', build_error = null, build_started_at = now(), build_finished_at = null
+        where id = $1 and workspace_id = $2 and deleted_at is null and (build_status is distinct from 'building' or build_started_at < now() - interval '10 minutes')
+        returning id`,
+      [input.groupId, s.workspaceId],
+    );
+    if (!group) {
+      const exists = await this.db.one(`select build_status from groups where id = $1 and workspace_id = $2 and deleted_at is null`, [
+        input.groupId,
+        s.workspaceId,
+      ]);
+      if (!exists) throw new ApiError(404, 'not_found', 'Group not found');
+      return { status: exists.build_status }; // already building
+    }
+    void this.runBuild(s, input).catch(() => undefined);
+    return { status: 'building' };
+  }
+
+  private async runBuild(s: Session, input: { groupId: string; urls?: string[] }) {
+    try {
+      const result = await this.design(s, input);
+      let saved = 0;
+      for (const f of result.functions) {
+        const sources = ((f.sources as Array<{ groupSourceId: string; status: string }>) ?? []).filter((x) => x.status === 'valid');
+        if (!f.operation || !sources.length) continue;
+        await this.functions.createDraft(s, input.groupId, {
+          operation: f.operation,
+          groupSourceIds: sources.map((x) => x.groupSourceId),
+          exampleInput: f.exampleInput,
+        });
+        saved++;
+      }
+      if (!saved) throw new Error('None of your APIs could be mapped to a function yet.');
+      await this.db.many(`update groups set build_status = 'ready', build_finished_at = now() where id = $1`, [input.groupId]);
+    } catch (error) {
+      const message = error instanceof ApiError ? String((error.getResponse() as any)?.error?.message ?? error.message) : (error as Error).message;
+      await this.db.many(`update groups set build_status = 'failed', build_error = $2, build_finished_at = now() where id = $1`, [
+        input.groupId,
+        message.slice(0, 500),
+      ]);
+    }
+  }
 
   @Post('import')
   @HttpCode(200)

@@ -141,6 +141,19 @@ async function main() {
   check('a draft can be tested before publishing', draftTest.status === 200 && draftTest.body.status === 200, draftTest.body);
   const unpub = await gw(`/${ns}/onboarding-demo/get_post`, key1, { shortcode: 'example123' });
   check('the draft is not reachable through the gateway yet', unpub.status === 404);
+  const testCall = await fetch(`${GATEWAY}/${ns}/onboarding-demo/get_post`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${key1}`, 'content-type': 'application/json', 'x-ark3-test': 'true' },
+    body: JSON.stringify({ shortcode: 'example123' }),
+  });
+  check('X-Ark3-Test lets the group key call a draft, marked as a test', testCall.status === 200 && testCall.headers.get('x-ark3-test') === 'true');
+  const pingOk = await fetch(`${GATEWAY}/${ns}/onboarding-demo`, { headers: { authorization: `Bearer ${key1}` } });
+  const pingBody = await pingOk.json();
+  check('connection check: GET on the group endpoint authenticates without any upstream call', pingOk.status === 200 && pingBody.ok === true);
+  const pingBad = await fetch(`${GATEWAY}/${ns}/onboarding-demo`, { headers: { authorization: 'Bearer ark3_' + 'x'.repeat(40) } });
+  check('connection check rejects a bad key', pingBad.status === 401);
+  const pinged = (await u1.get(`/control/groups/${ogId}`)).body.group;
+  check('the dashboard sees the connection check', Boolean(pinged.last_ping_at));
   const edited = await u1.patch(`/control/groups/${ogId}/functions/${dfn}`, { exampleInput: { shortcode: 'edited123' } });
   check('the example payload is editable', edited.body.function?.example_input?.shortcode === 'edited123', edited.body.function);
   const gkey = await u1.post('/control/keys', { name: 'Onboarding demo key', groups: [ogId] });

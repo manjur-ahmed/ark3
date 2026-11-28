@@ -30,7 +30,7 @@ import { CoreModule } from './core/core.module';
     QuickstartController,
   ],
   // GroupsController is also a provider so FunctionsController can reuse its ownership checks.
-  providers: [SessionGuard, GroupsController],
+  providers: [SessionGuard, GroupsController, FunctionsController],
 })
 class ControlModule {}
 
