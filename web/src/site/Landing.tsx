@@ -85,13 +85,14 @@ function RouterDiagram() {
       className="relative mx-auto w-full max-w-md lg:max-w-none"
       aria-label="Illustration: your app calls one stable ark3 endpoint, which routes to the best-scoring API across RapidAPI, Datalayer and Zyla"
     >
-      {/* Your app → stable endpoint */}
-      <WindowChrome title="your-app">
-        <div className="flex items-center gap-2 px-4 py-3 font-mono text-[11px] sm:text-xs">
+      {/* Your app → stable endpoint (plain card, no window chrome) */}
+      <div className="rounded-xl border border-line bg-[#0b1322]">
+        <p className="px-4 pt-3 text-[11px] text-ink-3">Your app calls one stable endpoint</p>
+        <div className="flex items-center gap-2 px-4 pt-1.5 pb-3 font-mono text-[11px] sm:text-xs">
           <span className="rounded bg-accent/15 px-1.5 py-0.5 font-semibold text-accent">POST</span>
           <span className="truncate text-ink-2">api.ark3.io/usr_123/instagram-apis/get_post</span>
         </div>
-      </WindowChrome>
+      </div>
 
       {/* ark3 router */}
       <div className="flex justify-center">
