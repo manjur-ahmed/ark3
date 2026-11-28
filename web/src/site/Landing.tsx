@@ -218,7 +218,7 @@ const FEATURES: Feature[] = [
     ),
   },
   {
-    title: 'A fallback API ready for emergencies',
+    title: 'Backup APIs are always ready',
     body: 'ark3 sample-tests each of your APIs with its usual payload, so a verified backup is standing by. If your main API goes down, requests move to the backup automatically and your service keeps running. Sample tests are opt-in and stay within the limits you set.',
     visual: (
       <WindowChrome title="get_post · fallback">
@@ -245,7 +245,7 @@ const FEATURES: Feature[] = [
     ),
   },
   {
-    title: 'Swap APIs without rewriting code',
+    title: 'Auto-switch APIs during incidents',
     body: 'ark3 uses AI to map every API in a group to one standard request and response, which you review before it goes live. Your app calls a single ark3 endpoint, so swapping or adding an API never means rushing out new code. We handle the rest.',
     visual: (
       <div className="space-y-3">
@@ -270,7 +270,7 @@ const FEATURES: Feature[] = [
     ),
   },
   {
-    title: 'Monitor performance and get alerts',
+    title: 'Monitor performance in-depth',
     body: 'See success rates, latency and fallbacks for every endpoint, and get an alert the moment something changes, like an API slowing down or an endpoint losing its backup.',
     visual: (
       <WindowChrome title="Analytics">

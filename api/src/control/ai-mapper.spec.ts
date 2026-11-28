@@ -5,10 +5,10 @@ import { testMapping } from './proposer';
 const post = getOperation('instagram.get_post', '1.0')!;
 
 function fakeOpenAi(content: unknown, capture?: (body: any) => void): typeof fetch {
-  return ((_url: string, init: RequestInit) => {
-    capture?.(JSON.parse(String(init.body)));
+  return (_url: string, init: RequestInit) => {
+    capture?.(JSON.parse(init.body as string));
     return Promise.resolve(new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(content) } }] }), { status: 200 }));
-  }) as unknown as typeof fetch;
+  };
 }
 
 const SAMPLE = {
@@ -43,7 +43,13 @@ describe('AI mapper', () => {
 
   it('never sends credentials to the model and uses a strict JSON schema', async () => {
     let sent: any;
-    await proposeWithOpenAi({ apiKey: 'k', model: 'test-model' }, { method: 'GET', path: '/post' }, { query: { code: 'abc12345' } }, SAMPLE, fakeOpenAi(GOOD, (b) => (sent = b)));
+    await proposeWithOpenAi(
+      { apiKey: 'k', model: 'test-model' },
+      { method: 'GET', path: '/post' },
+      { query: { code: 'abc12345' } },
+      SAMPLE,
+      fakeOpenAi(GOOD, (b) => (sent = b)),
+    );
     const prompt = JSON.stringify(sent.messages);
     expect(prompt).not.toContain('sk-live-should-never-leave');
     expect(prompt).not.toContain('"tok"');
@@ -52,21 +58,45 @@ describe('AI mapper', () => {
   });
 
   it('turns a good proposal into a mapping that passes the same fixture tests', async () => {
-    const p = await proposeWithOpenAi({ apiKey: 'k', model: 'm' }, { method: 'GET', path: '/post' }, { query: { code: 'abc12345' } }, SAMPLE, fakeOpenAi(GOOD));
+    const p = await proposeWithOpenAi(
+      { apiKey: 'k', model: 'm' },
+      { method: 'GET', path: '/post' },
+      { query: { code: 'abc12345' } },
+      SAMPLE,
+      fakeOpenAi(GOOD),
+    );
     expect(p.operation?.slug).toBe('instagram.get_post');
-    const tests = testMapping(post, { operation: post.slug, operationVersion: '1.0', mapping: p.mapping, fixture: { input: p.sampleInput, response: SAMPLE }, provenance: { kind: 'ai' } });
+    const tests = testMapping(post, {
+      operation: post.slug,
+      operationVersion: '1.0',
+      mapping: p.mapping,
+      fixture: { input: p.sampleInput, response: SAMPLE },
+      provenance: { kind: 'ai' },
+    });
     expect(tests.every((t) => t.passed)).toBe(true);
   });
 
   it('a hallucinated field or wrong identity fails validation, so it cannot be published', async () => {
     const bad = { ...GOOD, responseFields: [...GOOD.responseFields.slice(1), { from: '/item/not_there', to: 'shortcode', transform: 'string' }] };
     const p = await proposeWithOpenAi({ apiKey: 'k', model: 'm' }, { method: 'GET', path: '/post' }, null, SAMPLE, fakeOpenAi(bad));
-    const tests = testMapping(post, { operation: post.slug, operationVersion: '1.0', mapping: p.mapping, fixture: { input: p.sampleInput, response: SAMPLE }, provenance: { kind: 'ai' } });
+    const tests = testMapping(post, {
+      operation: post.slug,
+      operationVersion: '1.0',
+      mapping: p.mapping,
+      fixture: { input: p.sampleInput, response: SAMPLE },
+      provenance: { kind: 'ai' },
+    });
     expect(tests.find((t) => t.name === 'fixture satisfies contract')?.passed).toBe(false);
   });
 
   it('maps "none" to no operation and clamps confidence', async () => {
-    const p = await proposeWithOpenAi({ apiKey: 'k', model: 'm' }, { method: 'GET', path: '/x' }, null, {}, fakeOpenAi({ ...GOOD, operation: 'none', confidence: 7 }));
+    const p = await proposeWithOpenAi(
+      { apiKey: 'k', model: 'm' },
+      { method: 'GET', path: '/x' },
+      null,
+      {},
+      fakeOpenAi({ ...GOOD, operation: 'none', confidence: 7 }),
+    );
     expect(p.operation).toBeNull();
     expect(p.confidence).toBe(1);
   });

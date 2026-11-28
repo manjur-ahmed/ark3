@@ -1,7 +1,6 @@
 import { ArrowLeft, Eye, EyeOff, Loader2 } from 'lucide-react'
 import { useId, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from 'react'
-import { Link, Navigate, useNavigate } from 'react-router-dom'
-import { Code } from '../components/ui'
+import { Link, Navigate } from 'react-router-dom'
 import { api, DASHBOARD_ENABLED } from '../lib/api'
 import { useAction } from '../lib/hooks'
 import { useSession } from '../lib/session'
@@ -77,12 +76,12 @@ function PrimaryButton({ pending, children }: { pending: boolean; children: Reac
 
 export function SignIn({ mode }: { mode: 'signin' | 'signup' }) {
   const { me, refresh } = useSession()
-  const navigate = useNavigate()
   const [step, setStep] = useState<'email' | 'password'>('email')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [show, setShow] = useState(false)
-  const [newKey, setNewKey] = useState<string | null>(null)
+  // Where to go once the session exists: new workspaces start onboarding.
+  const [destination, setDestination] = useState<string | null>(null)
   const passwordRef = useRef<HTMLInputElement>(null)
   const action = useAction()
   const signup = mode === 'signup'
@@ -100,25 +99,8 @@ export function SignIn({ mode }: { mode: 'signin' | 'signup' }) {
       </AuthCard>
     )
   }
-  if (me && !newKey) return <Navigate to="/app" replace />
-
-  if (newKey) {
-    return (
-      <AuthCard title="You’re all set" subtitle="This is your first gateway key. It’s shown once and we only store a hash, so copy it somewhere safe now.">
-        <Code copy>{newKey}</Code>
-        <form
-          className="mt-6"
-          onSubmit={async (e) => {
-            e.preventDefault()
-            await refresh()
-            navigate('/app/platforms')
-          }}
-        >
-          <PrimaryButton pending={false}>I’ve saved it, continue</PrimaryButton>
-        </form>
-      </AuthCard>
-    )
-  }
+  if (destination && me) return <Navigate to={destination} replace />
+  if (me && !destination) return <Navigate to="/app" replace />
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
@@ -128,13 +110,10 @@ export function SignIn({ mode }: { mode: 'signin' | 'signup' }) {
       setTimeout(() => passwordRef.current?.focus(), 0)
       return
     }
-    const result = await action.run(() => api.post<{ gatewayKey?: string }>(signup ? '/auth/signup' : '/auth/login', { email, password }))
+    const result = await action.run(() => api.post(signup ? '/auth/signup' : '/auth/login', { email, password }))
     if (!result) return
-    if (result.gatewayKey) setNewKey(result.gatewayKey)
-    else {
-      await refresh()
-      navigate('/app')
-    }
+    setDestination(signup ? '/onboarding' : '/app')
+    await refresh()
   }
 
   return (

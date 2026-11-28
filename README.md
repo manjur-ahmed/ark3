@@ -44,7 +44,13 @@ npm run start:gateway                 # terminal 3: gateway on :3001
 cd ../web && npm install && npm run dev   # terminal 4: http://localhost:5173
 ```
 
-Then: create a workspace, open **Connected platforms**, connect the **Mock marketplace** with any key (the literal key `invalid` is rejected), **Refresh imports**, create a group, select sources, approve the proposed functions, and use **Test** on a function. Break a provider to watch fallback:
+Then create a workspace. Sign-up drops you into the onboarding wizard (`/onboarding`):
+
+1. **Connect platforms**: connect the **Mock marketplace** with any key (the literal key `invalid` is rejected); its synthetic APIs are imported automatically. RapidAPI keys can be connected too, but live calls are off unless `ARK3_LIVE_UPSTREAMS=true`.
+2. **Your account**, then **Create group**: name it and tick the APIs it should contain, or add one from an example URL in the marketplace's docs.
+3. **Normalise**: tick consent for one test request per API (or paste a sample response). With `OPENAI_API_KEY` set, an OpenAI model drafts each mapping; without it, only APIs with a built-in mapping work. Every draft goes through the same DSL validation and fixture tests, and low-confidence AI drafts are blocked. Edit the example payloads.
+4. **API key**: a key scoped to just this group, shown once.
+5. **Test & publish**: run each function against its drafts, then publish. Break a provider to watch fallback:
 
 ```bash
 curl -X POST localhost:4010/__control -H 'content-type: application/json' -d '{"provider":"a","mode":"invalid_200"}'
@@ -66,7 +72,7 @@ Live mode is off by default. With it off, RapidAPI endpoints can be imported but
 ```bash
 cd api
 npm test          # unit: router fallback/deadline/circuit/429/budget/404 corroboration, mapping DSL, SSRF, crypto
-npm run e2e       # acceptance run against the running local stack (55 checks: isolation, auth, revocation, rollback, secrets)
+npm run e2e       # acceptance run against the running local stack (67 checks: onboarding, isolation, auth, revocation, rollback, secrets)
 npm run typecheck && npm run lint
 cd ../web && npm run typecheck && npm run build
 ```

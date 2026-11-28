@@ -11,7 +11,7 @@ export function Groups() {
   return (
     <>
       <TopbarActions>
-        <Link to="/app/groups/new" className="inline-flex min-h-8 items-center gap-1.5 rounded-md bg-accent px-3 text-sm font-medium text-accent-ink hover:opacity-90">
+        <Link to="/onboarding?step=group" className="inline-flex min-h-8 items-center gap-1.5 rounded-md bg-accent px-3 text-sm font-medium text-accent-ink hover:opacity-90">
           <Plus className="size-4" aria-hidden /> Create group
         </Link>
       </TopbarActions>

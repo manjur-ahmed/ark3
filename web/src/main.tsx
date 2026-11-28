@@ -8,6 +8,7 @@ import { CreateGroup } from './app/CreateGroup'
 import { FunctionDetail } from './app/FunctionDetail'
 import { GroupDetail } from './app/GroupDetail'
 import { Groups } from './app/Groups'
+import { Onboarding } from './app/Onboarding'
 import { Platforms } from './app/Platforms'
 import './index.css'
 import { SessionProvider } from './lib/session'
@@ -24,6 +25,7 @@ createRoot(document.getElementById('root')!).render(
         <Routes>
           <Route path="signin" element={<SignIn mode="signin" />} />
           <Route path="signup" element={<SignIn mode="signup" />} />
+          <Route path="onboarding" element={<Onboarding />} />
           <Route element={<SiteLayout />}>
             <Route index element={<Landing />} />
             <Route path="pricing" element={<Pricing />} />

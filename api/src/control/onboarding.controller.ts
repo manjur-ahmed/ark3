@@ -157,11 +157,14 @@ export class OnboardingController {
       fixture,
       provenance: { kind: 'customer', ref: src.id },
     });
-    tests.push({
-      name: 'AI confidence',
-      passed: confidence >= MIN_CONFIDENCE,
-      detail: confidence >= MIN_CONFIDENCE ? undefined : `${confidence.toFixed(2)} is below ${MIN_CONFIDENCE}`,
-    });
+    if (provenance.kind === 'ai') {
+      // Low-confidence AI mappings are blocked from publication (spec section 10).
+      tests.push({
+        name: 'AI confidence',
+        passed: confidence >= MIN_CONFIDENCE,
+        detail: confidence >= MIN_CONFIDENCE ? undefined : `${confidence.toFixed(2)} is below ${MIN_CONFIDENCE}`,
+      });
+    }
     const valid = tests.every((t) => t.passed);
 
     await this.db.many(`update endpoints set draft_mapping = $2 where id = $1`, [
