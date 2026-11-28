@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, Check, CheckCircle2, Loader2, Sparkles, XCircle } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, CheckCircle2, Loader2, XCircle } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom'
 import { Badge, Button, Code, CopyButton, ErrorText, Field, Input, Textarea } from '../components/ui'
@@ -11,10 +11,11 @@ import { useSession } from '../lib/session'
 
 const STEPS = [
   { id: 'register', label: 'Register' },
-  { id: 'apis', label: 'Add your APIs' },
-  { id: 'group', label: 'Create API Group' },
+  { id: 'connect', label: 'Connect platform' },
+  { id: 'group', label: 'API group' },
+  { id: 'links', label: 'API links' },
   { id: 'functions', label: 'Functions' },
-  { id: 'key', label: 'API key' },
+  { id: 'code', label: 'Code snippet' },
   { id: 'test', label: 'Test & publish' },
 ] as const
 type StepId = (typeof STEPS)[number]['id']
@@ -23,11 +24,12 @@ export function Onboarding() {
   const { me, loading } = useSession()
   const [params, setParams] = useSearchParams()
   const raw = params.get('step')
-  const step = (raw === 'connect' || raw === 'workspace' || !raw ? 'apis' : raw === 'normalise' ? 'functions' : raw) as StepId
+  const step = (!raw || raw === 'apis' || raw === 'workspace' ? 'connect' : raw === 'normalise' ? 'functions' : raw === 'key' ? 'code' : raw) as StepId
+  const [urls, setUrls] = useState<string[]>([])
   const groupId = params.get('group')
   const go = (s: StepId, extra: Record<string, string> = {}) => {
     const next: Record<string, string> = { step: s, ...extra }
-    if (groupId && !('group' in extra) && s !== 'apis' && s !== 'group') next.group = groupId
+    if (groupId && !('group' in extra) && s !== 'connect') next.group = groupId
     setParams(next)
     window.scrollTo(0, 0)
   }
@@ -67,12 +69,23 @@ export function Onboarding() {
           ))}
         </ol>
         <div className="mt-8">
-          {step === 'apis' && <ApisStep onNext={() => go('group')} />}
-          {step === 'group' && <GroupStep onBack={() => go('apis')} onCreated={(id) => go('functions', { group: id })} />}
-          {step === 'functions' && groupId && <FunctionsStep groupId={groupId} onNext={() => go('key')} />}
-          {step === 'key' && groupId && <KeyStep groupId={groupId} onNext={() => go('test')} />}
+          {step === 'connect' && <ConnectStep onNext={() => go('group')} />}
+          {step === 'group' && (
+            <GroupStep groupId={groupId} onCreated={(id) => go('group', { group: id })} onBack={() => go('connect')} onNext={() => go('links')} />
+          )}
+          {step === 'links' && groupId && (
+            <LinksStep
+              onBack={() => go('group')}
+              onNext={(u) => {
+                setUrls(u)
+                go('functions')
+              }}
+            />
+          )}
+          {step === 'functions' && groupId && <FunctionsStep groupId={groupId} urls={urls} onNext={() => go('code')} />}
+          {step === 'code' && groupId && <CodeStep groupId={groupId} onNext={() => go('test')} />}
           {step === 'test' && groupId && <TestStep groupId={groupId} />}
-          {['functions', 'key', 'test'].includes(step) && !groupId && <ErrorText>Choose or create a group first.</ErrorText>}
+          {['links', 'functions', 'code', 'test'].includes(step) && !groupId && <ErrorText>Choose or create a group first.</ErrorText>}
         </div>
       </div>
     </div>
@@ -93,89 +106,66 @@ function Panel({ children, className = '' }: { children: ReactNode; className?: 
 }
 
 /* ---------------------------------------------------------------- */
-/* Step 2: add your APIs (RapidAPI key + listing links)               */
+/* Step 2: connect platform (API keys only)                           */
 /* ---------------------------------------------------------------- */
 
-interface ImportResult {
-  apis: Array<{ url: string; title: string; host: string; endpoints: number; withExamples: number }>
-  errors: Array<{ url: string; message: string }>
-}
-
-function ApisStep({ onNext }: { onNext: () => void }) {
+function ConnectStep({ onNext }: { onNext: () => void }) {
   const conns = useApi<{ connections: Connection[] }>('/control/connections')
   const rapid = (conns.data?.connections ?? []).find((c) => c.marketplace === 'rapidapi')
   const [key, setKey] = useState('')
-  const [links, setLinks] = useState('')
-  const [result, setResult] = useState<ImportResult | null>(null)
   const action = useAction()
-  const urls = links
-    .split(/[\s,]+/)
-    .map((l) => l.trim())
-    .filter(Boolean)
-  const imported = (rapid?.endpoints.length ?? 0) > 0
-
   return (
     <>
-      <StepHeader title="Add your APIs">
-        Paste the RapidAPI links of the APIs you’re subscribed to. ark3 reads their endpoints and docs, and your key is used only to call them on
-        your behalf. It’s encrypted at rest and only ever shown masked.
+      <StepHeader title="Connect your platform">
+        Enter the API key for each marketplace you use. ark3 only uses it to call APIs you subscribe to, on your plan. It’s encrypted at rest and
+        only ever shown masked.
       </StepHeader>
-      <Panel>
-        <form
-          className="space-y-5"
-          onSubmit={(e) => {
-            e.preventDefault()
-            void action.run(async () => {
-              const r = await api.post<ImportResult>('/control/quickstart/import', { ...(key ? { rapidApiKey: key } : {}), urls })
-              setResult(r)
-              setKey('')
-              await conns.reload()
-            })
-          }}
-        >
-          <Field label="RapidAPI key" hint={rapid ? `Saved: ${rapid.secret}. Enter a new one only to replace it.` : 'One key covers every API you subscribe to on RapidAPI.'}>
-            <Input type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} required={!rapid} placeholder={rapid ? 'Keep current key' : 'Your X-RapidAPI-Key'} />
-          </Field>
-          <Field label="API links" hint="One per line, e.g. https://rapidapi.com/provider/api/name">
-            <Textarea rows={4} value={links} onChange={(e) => setLinks(e.target.value)} required placeholder={'https://rapidapi.com/…/api/…\nhttps://rapidapi.com/…/api/…'} className="font-mono text-xs" />
-          </Field>
-          <Button type="submit" variant="primary" pending={action.pending} disabled={urls.length === 0}>
-            {action.pending ? 'Reading your APIs…' : 'Add APIs'}
-          </Button>
-        </form>
-        <ErrorText>{action.error}</ErrorText>
-        {result && (
-          <ul className="mt-5 space-y-2 text-sm">
-            {result.apis.map((a) => (
-              <li key={a.url} className="flex flex-wrap items-center gap-2 rounded-lg border border-line p-3">
-                <CheckCircle2 className="size-4 text-good" aria-hidden />
-                <span className="font-medium">{a.title}</span>
-                <span className="text-ink-3">
-                  {a.endpoints} endpoints{a.withExamples ? `, ${a.withExamples} with documented examples` : ', no documented examples'}
-                </span>
-              </li>
-            ))}
-            {result.errors.map((e) => (
-              <li key={e.url} className="flex flex-wrap items-center gap-2 rounded-lg border border-bad/40 p-3 text-bad">
-                <XCircle className="size-4" aria-hidden />
-                <span className="break-all">{e.url}</span>: {e.message}
-              </li>
-            ))}
-          </ul>
-        )}
-      </Panel>
+      <div className="grid gap-4 md:grid-cols-3">
+        <Panel className="md:col-span-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-lg font-semibold">RapidAPI</h2>
+            {rapid && <Badge tone="good">✓ key saved · {rapid.secret}</Badge>}
+          </div>
+          <p className="mt-1 text-sm text-ink-3">One key covers every API you’re subscribed to on RapidAPI.</p>
+          <form
+            className="mt-4 flex flex-wrap gap-2"
+            onSubmit={(e) => {
+              e.preventDefault()
+              void action.run(async () => {
+                await api.post('/control/quickstart/import', { rapidApiKey: key })
+                setKey('')
+                await conns.reload()
+              })
+            }}
+          >
+            <Input type="password" autoComplete="off" required value={key} onChange={(e) => setKey(e.target.value)} placeholder={rapid ? 'Replace your RapidAPI key' : 'Your X-RapidAPI-Key'} className="min-w-0 flex-1" />
+            <Button type="submit" variant={rapid ? 'secondary' : 'primary'} pending={action.pending}>
+              {rapid ? 'Replace key' : 'Save key'}
+            </Button>
+          </form>
+          <ErrorText>{action.error}</ErrorText>
+        </Panel>
+        {['Zyla API Hub', 'APILayer'].map((name) => (
+          <Panel key={name} className="opacity-70">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-semibold">{name}</h2>
+              <Badge>coming soon</Badge>
+            </div>
+          </Panel>
+        ))}
+      </div>
       <div className="mt-8 flex items-center gap-3">
-        <Button variant="primary" disabled={!imported} onClick={onNext}>
+        <Button variant="primary" disabled={!rapid} onClick={onNext}>
           Continue <ArrowRight className="size-4" aria-hidden />
         </Button>
-        {!imported && <span className="text-sm text-ink-3">Add at least one API to continue.</span>}
+        {!rapid && <span className="text-sm text-ink-3">Save a key to continue.</span>}
       </div>
     </>
   )
 }
 
 /* ---------------------------------------------------------------- */
-/* Step 3: create API group (name + endpoint)                         */
+/* Step 3: API group (name, endpoint, key)                            */
 /* ---------------------------------------------------------------- */
 
 const slugify = (s: string) =>
@@ -186,52 +176,84 @@ const slugify = (s: string) =>
     .replace(/^-+|-+$/g, '')
     .slice(0, 64)
 
-function GroupStep({ onBack, onCreated }: { onBack: () => void; onCreated: (id: string) => void }) {
+function GroupStep({ groupId, onCreated, onBack, onNext }: { groupId: string | null; onCreated: (id: string) => void; onBack: () => void; onNext: () => void }) {
   const { me } = useSession()
+  const group = useApi<GroupDetail>(groupId ? `/control/groups/${groupId}` : null)
   const [name, setName] = useState('')
+  const [secret, setSecret] = useState<string | null>(null)
   const create = useAction()
+  const keyAction = useAction()
   const slug = slugify(name)
+  const endpoint = group.data ? group.data.group.base_url : `${me?.gatewayBaseUrl}/${slug || 'your-group'}`
+
   return (
     <>
-      <StepHeader title="Create API Group">Your app will call one endpoint for this group. ark3’s AI then works out the functions your APIs have in common.</StepHeader>
+      <StepHeader title="Create your API group">Name it, and you get one stable endpoint and an API key for it. Your app will call this endpoint.</StepHeader>
       <Panel>
-        <div className="space-y-4">
+        <div className="space-y-5">
           <Field label="Group name">
-            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Vinted APIs" autoFocus maxLength={80} />
+            {group.data ? (
+              <Input value={group.data.group.display_name} readOnly disabled />
+            ) : (
+              <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Vinted APIs" autoFocus maxLength={80} />
+            )}
           </Field>
-          <Field label="Group endpoint">
+          <Field label="Endpoint">
             <div className="flex items-center gap-2 rounded-md border border-line bg-surface-2 px-3 py-2">
-              <code className="min-w-0 flex-1 truncate text-xs text-ink-2">
-                {me?.gatewayBaseUrl}/{slug || 'your-group'}
-              </code>
-              {slug && <CopyButton text={`${me?.gatewayBaseUrl}/${slug}`} />}
+              <code className="min-w-0 flex-1 truncate text-xs text-ink-2">{endpoint}</code>
+              {(group.data || slug) && <CopyButton text={endpoint} />}
             </div>
           </Field>
+          {!group.data && (
+            <Button
+              variant="primary"
+              disabled={!slug}
+              pending={create.pending}
+              onClick={() =>
+                create.run(async () => {
+                  const r = await api.post<{ group: { id: string } }>('/control/groups', { displayName: name, slug })
+                  onCreated(r.group.id)
+                })
+              }
+            >
+              Create group
+            </Button>
+          )}
+          <ErrorText>{create.error}</ErrorText>
+
+          {group.data && (
+            <div className="space-y-1">
+              <p className="text-sm font-medium">API key</p>
+              {secret ? (
+                <Code copy>{secret}</Code>
+              ) : (
+                <div>
+                  <Button
+                    variant="primary"
+                    pending={keyAction.pending}
+                    onClick={() =>
+                      keyAction.run(async () => {
+                        const r = await api.post<{ secret: string }>('/control/keys', { name: `${group.data!.group.display_name} key`, groups: [group.data!.group.id] })
+                        setSecret(r.secret)
+                      })
+                    }
+                  >
+                    Generate API key
+                  </Button>
+                  <ErrorText>{keyAction.error}</ErrorText>
+                </div>
+              )}
+              <p className="text-xs text-ink-3">Can only call this group. Shown once; we only store a hash.</p>
+            </div>
+          )}
         </div>
-        <ErrorText>{create.error}</ErrorText>
-        {create.pending && (
-          <p className="mt-4 flex items-center gap-2 text-sm text-ink-2">
-            <Loader2 className="size-4 animate-spin" aria-hidden /> Designing your functions and checking every mapping against your APIs’ docs. This
-            takes about a minute.
-          </p>
-        )}
       </Panel>
-      <div className="mt-8 flex flex-wrap gap-3">
-        <Button variant="ghost" onClick={onBack} disabled={create.pending}>
+      <div className="mt-8 flex flex-wrap items-center gap-3">
+        <Button variant="ghost" onClick={onBack}>
           <ArrowLeft className="size-4" aria-hidden /> Back
         </Button>
-        <Button
-          variant="primary"
-          disabled={!slug}
-          pending={create.pending}
-          onClick={() =>
-            create.run(async () => {
-              const r = await api.post<{ group: { id: string; slug: string } }>('/control/quickstart/design', { displayName: name })
-              onCreated(r.group.id)
-            })
-          }
-        >
-          <Sparkles className="size-4" aria-hidden /> Create group
+        <Button variant="primary" disabled={!group.data || !secret} onClick={onNext}>
+          I’ve saved my key, continue <ArrowRight className="size-4" aria-hidden />
         </Button>
       </div>
     </>
@@ -239,35 +261,120 @@ function GroupStep({ onBack, onCreated }: { onBack: () => void; onCreated: (id: 
 }
 
 /* ---------------------------------------------------------------- */
-/* Step 4: AI-designed functions + editable example payloads          */
+/* Step 4: API links                                                  */
+/* ---------------------------------------------------------------- */
+
+interface ImportResult {
+  apis: Array<{ url: string; title: string; host: string; endpoints: number; withExamples: number }>
+  errors: Array<{ url: string; message: string }>
+}
+
+function LinksStep({ onBack, onNext }: { onBack: () => void; onNext: (urls: string[]) => void }) {
+  const [links, setLinks] = useState('')
+  const [result, setResult] = useState<ImportResult | null>(null)
+  const action = useAction()
+  const urls = links
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+  return (
+    <>
+      <StepHeader title="Add your API links">Paste the RapidAPI link of each API you’re subscribed to, one per line.</StepHeader>
+      <Panel>
+        <Textarea
+          rows={6}
+          aria-label="API links"
+          value={links}
+          onChange={(e) => {
+            setLinks(e.target.value)
+            setResult(null)
+          }}
+          placeholder={'https://rapidapi.com/provider/api/first-api\nhttps://rapidapi.com/provider/api/second-api'}
+          className="font-mono text-xs"
+        />
+        {result && (
+          <ul className="mt-4 space-y-2 text-sm">
+            {result.apis.map((a) => (
+              <li key={a.url} className="flex flex-wrap items-center gap-2">
+                <CheckCircle2 className="size-4 text-good" aria-hidden />
+                <span className="font-medium">{a.title}</span>
+                <span className="text-ink-3">{a.endpoints} endpoints</span>
+              </li>
+            ))}
+            {result.errors.map((e) => (
+              <li key={e.url} className="flex flex-wrap items-center gap-2 text-bad">
+                <XCircle className="size-4" aria-hidden />
+                <span className="break-all">{e.url}</span>: {e.message}
+              </li>
+            ))}
+          </ul>
+        )}
+        <ErrorText>{action.error}</ErrorText>
+      </Panel>
+      <div className="mt-8 flex flex-wrap items-center gap-3">
+        <Button variant="ghost" onClick={onBack}>
+          <ArrowLeft className="size-4" aria-hidden /> Back
+        </Button>
+        <Button
+          variant="primary"
+          disabled={urls.length === 0}
+          pending={action.pending}
+          onClick={() =>
+            action.run(async () => {
+              const r = await api.post<ImportResult>('/control/quickstart/import', { urls })
+              setResult(r)
+              if (r.apis.length && !r.errors.length) onNext(r.apis.map((a) => a.url))
+            })
+          }
+        >
+          {action.pending ? 'Reading your APIs…' : 'Continue'} <ArrowRight className="size-4" aria-hidden />
+        </Button>
+        {result && result.errors.length > 0 && result.apis.length > 0 && (
+          <Button onClick={() => onNext(result.apis.map((a) => a.url))}>Continue with the {result.apis.length} that worked</Button>
+        )}
+      </div>
+    </>
+  )
+}
+
+/* ---------------------------------------------------------------- */
+/* Step 5: functions (AI processing)                                  */
 /* ---------------------------------------------------------------- */
 
 type Candidate = ProposalResult['proposals'][number]['candidates'][number] & { sampleInput?: Record<string, string> }
 
-function FunctionsStep({ groupId, onNext }: { groupId: string; onNext: () => void }) {
+function FunctionsStep({ groupId, urls, onNext }: { groupId: string; urls: string[]; onNext: () => void }) {
   const [proposal, setProposal] = useState<ProposalResult | null>(null)
   const [examples, setExamples] = useState<Record<string, string>>({})
+  const [phase, setPhase] = useState<'loading' | 'designing' | 'ready'>('loading')
   const [mapping, setMapping] = useState<string | null>(null)
   const [mapNote, setMapNote] = useState<Record<string, string>>({})
   const load = useAction()
   const save = useAction()
 
-  const refresh = () =>
-    load.run(async () => {
-      const r = await api.post<ProposalResult>(`/control/groups/${groupId}/functions/propose`)
-      setProposal(r)
-      setExamples((prev) => {
-        const next = { ...prev }
-        for (const p of r.proposals) {
-          if (next[p.operation]) continue
-          const c = (p.candidates as Candidate[]).find((x) => x.valid && x.sampleInput)
-          next[p.operation] = JSON.stringify(c?.sampleInput ?? {}, null, 2)
-        }
-        return next
-      })
+  const showProposals = (r: ProposalResult) => {
+    setProposal(r)
+    setExamples((prev) => {
+      const next = { ...prev }
+      for (const p of r.proposals) {
+        if (next[p.operation]) continue
+        const c = (p.candidates as Candidate[]).find((x) => x.valid && x.sampleInput)
+        next[p.operation] = JSON.stringify(c?.sampleInput ?? {}, null, 2)
+      }
+      return next
     })
+    setPhase('ready')
+  }
+  const propose = () => api.post<ProposalResult>(`/control/groups/${groupId}/functions/propose`)
+
   useEffect(() => {
-    void refresh()
+    void load.run(async () => {
+      const existing = await propose()
+      if (existing.proposals.length) return showProposals(existing)
+      setPhase('designing')
+      await api.post('/control/quickstart/design', { groupId, ...(urls.length ? { urls } : {}) })
+      showProposals(await propose())
+    })
   }, [groupId]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const mapWithTestCall = async (sourceId: string) => {
@@ -275,7 +382,7 @@ function FunctionsStep({ groupId, onNext }: { groupId: string; onNext: () => voi
     try {
       await api.post(`/control/groups/${groupId}/sources/${sourceId}/normalise`, { consent: true })
       setMapNote((m) => ({ ...m, [sourceId]: 'Mapped from one test request.' }))
-      await refresh()
+      showProposals(await propose())
     } catch (e) {
       setMapNote((m) => ({ ...m, [sourceId]: (e as Error).message }))
     } finally {
@@ -283,14 +390,29 @@ function FunctionsStep({ groupId, onNext }: { groupId: string; onNext: () => voi
     }
   }
 
-  if (!proposal) return load.error ? <ErrorText>{load.error}</ErrorText> : <p className="flex items-center gap-2 text-ink-3"><Loader2 className="size-4 animate-spin" aria-hidden /> Loading your functions…</p>
+  if (load.error) return <ErrorText>{load.error}</ErrorText>
+  if (phase !== 'ready' || !proposal) {
+    return (
+      <>
+        <StepHeader title="Your functions" />
+        <Panel>
+          <p className="flex items-center gap-3 text-ink-2">
+            <Loader2 className="size-5 animate-spin text-accent" aria-hidden />
+            {phase === 'designing'
+              ? 'ark3’s AI is working out the functions your APIs have in common, and checking every mapping against their docs. This takes about a minute.'
+              : 'Loading…'}
+          </p>
+        </Panel>
+      </>
+    )
+  }
   const usable = proposal.proposals.filter((p) => p.candidates.some((c) => c.valid))
 
   return (
     <>
       <StepHeader title="Your functions">
-        ark3’s AI designed these from what your APIs have in common, and checked each mapping against their documented examples. Edit an example
-        payload if you like. It’s used for testing.
+        Designed from what your APIs have in common, with each mapping checked against their documented examples. Edit an example payload if you
+        like.
       </StepHeader>
       <div className="space-y-4">
         {proposal.proposals.map((p) => {
@@ -311,7 +433,6 @@ function FunctionsStep({ groupId, onNext }: { groupId: string; onNext: () => voi
                     {c.valid ? <CheckCircle2 className="size-4 text-good" aria-hidden /> : <XCircle className="size-4 text-bad" aria-hidden />}
                     <span>{c.provider}</span>
                     <span className="text-ink-3">{c.endpointName.split(' · ').slice(1).join(' · ') || c.endpointName}</span>
-                    {!c.valid && <span className="text-xs text-ink-3">{c.tests.find((t) => !t.passed)?.detail ?? c.tests.find((t) => !t.passed)?.name}</span>}
                   </li>
                 ))}
               </ul>
@@ -328,10 +449,7 @@ function FunctionsStep({ groupId, onNext }: { groupId: string; onNext: () => voi
         {proposal.unmapped.length > 0 && (
           <Panel>
             <h2 className="font-semibold">APIs without documented examples</h2>
-            <p className="mt-1 text-sm text-ink-3">
-              These don’t publish example responses, so ark3 needs one test request each to map them. Each uses one call of your quota with that
-              provider.
-            </p>
+            <p className="mt-1 text-sm text-ink-3">ark3 needs one test request each to map these. Each uses one call of your quota with that provider.</p>
             <ul className="mt-3 space-y-2">
               {proposal.unmapped.map((u) => (
                 <li key={u.groupSourceId} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line p-3 text-sm">
@@ -380,43 +498,58 @@ function FunctionsStep({ groupId, onNext }: { groupId: string; onNext: () => voi
 }
 
 /* ---------------------------------------------------------------- */
-/* Step 6: ark3 API key for the group                                 */
+/* Step 6: code snippet                                               */
 /* ---------------------------------------------------------------- */
 
-function KeyStep({ groupId, onNext }: { groupId: string; onNext: () => void }) {
+function snippet(lang: 'curl' | 'js' | 'python', url: string, payload: Record<string, string>) {
+  const json = JSON.stringify(payload)
+  if (lang === 'curl') return `curl -X POST ${url} \\\n  -H "Authorization: Bearer $ARK3_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '${json}'`
+  if (lang === 'js')
+    return `const res = await fetch('${url}', {\n  method: 'POST',\n  headers: {\n    Authorization: \`Bearer \${process.env.ARK3_KEY}\`,\n    'Content-Type': 'application/json',\n  },\n  body: JSON.stringify(${json}),\n})\nconst { data, meta } = await res.json()`
+  return `import os, requests\n\nres = requests.post(\n    "${url}",\n    headers={"Authorization": f"Bearer {os.environ['ARK3_KEY']}"},\n    json=${json},\n    timeout=10,\n)\ndata = res.json()["data"]`
+}
+
+function CodeStep({ groupId, onNext }: { groupId: string; onNext: () => void }) {
   const group = useApi<GroupDetail>(`/control/groups/${groupId}`)
-  const [secret, setSecret] = useState<string | null>(null)
-  const action = useAction()
+  const fns = group.data?.functions ?? []
+  const [fnId, setFnId] = useState<string | null>(null)
+  const [lang, setLang] = useState<'curl' | 'js' | 'python'>('curl')
+  const active = fns.find((f) => f.id === fnId) ?? fns[0]
+  const detail = useApi<{ function: { example_input: Record<string, string> | null; url: string } }>(active ? `/control/groups/${groupId}/functions/${active.id}` : null)
+  const code = detail.data ? snippet(lang, detail.data.function.url, detail.data.function.example_input ?? {}) : ''
   return (
     <>
-      <StepHeader title="Your API key for this group">
-        This key can only call <strong>{group.data?.group.display_name ?? 'this group'}</strong>. It’s shown once and we only store a hash, so copy
-        it somewhere safe.
-      </StepHeader>
+      <StepHeader title="Call it from your app">One endpoint, one key, the same response shape whichever provider answers. Use the API key from the group step as ARK3_KEY.</StepHeader>
       <Panel>
-        {secret ? (
-          <>
-            <Code copy>{secret}</Code>
-            <p className="mt-3 text-sm text-ink-3">You can create, scope and revoke more keys any time under Account.</p>
-          </>
-        ) : (
-          <Button
-            variant="primary"
-            pending={action.pending}
-            onClick={() =>
-              action.run(async () => {
-                const r = await api.post<{ secret: string }>('/control/keys', { name: `${group.data?.group.display_name ?? 'Group'} key`, groups: [groupId] })
-                setSecret(r.secret)
-              })
-            }
-          >
-            Create API key
-          </Button>
-        )}
-        <ErrorText>{action.error}</ErrorText>
+        <div className="flex flex-wrap items-center gap-2">
+          {fns.map((f) => (
+            <button
+              key={f.id}
+              onClick={() => setFnId(f.id)}
+              className={`rounded-full border px-3 py-1 font-mono text-xs ${f.id === active?.id ? 'border-accent text-accent' : 'border-line text-ink-2 hover:text-ink'}`}
+            >
+              {f.slug}
+            </button>
+          ))}
+        </div>
+        <div className="mt-4 flex gap-1 border-b border-line" role="tablist">
+          {(
+            [
+              ['curl', 'cURL'],
+              ['js', 'JavaScript'],
+              ['python', 'Python'],
+            ] as const
+          ).map(([id, label]) => (
+            <button key={id} role="tab" aria-selected={lang === id} onClick={() => setLang(id)} className={`-mb-px border-b-2 px-3 py-2 text-sm ${lang === id ? 'border-accent text-ink' : 'border-transparent text-ink-3 hover:text-ink'}`}>
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="mt-4">{code ? <Code copy>{code}</Code> : <p className="text-sm text-ink-3">Loading…</p>}</div>
+        <p className="mt-3 text-xs text-ink-3">Functions go live when you publish them in the next step.</p>
       </Panel>
-      <Button variant="primary" className="mt-8" disabled={!secret} onClick={onNext}>
-        I’ve saved it, continue <ArrowRight className="size-4" aria-hidden />
+      <Button variant="primary" className="mt-8" onClick={onNext}>
+        Continue to testing <ArrowRight className="size-4" aria-hidden />
       </Button>
     </>
   )
@@ -446,8 +579,8 @@ function TestStep({ groupId }: { groupId: string }) {
         ))}
         {fns.length === 0 && <ErrorText>No functions were saved for this group. Go back a step to normalise its APIs.</ErrorText>}
       </div>
-      <Button variant="primary" className="mt-8" disabled={!allPublished} onClick={() => navigate(`/app/groups/${groupId}`)}>
-        Finish and open the group <ArrowRight className="size-4" aria-hidden />
+      <Button variant="primary" className="mt-8" disabled={!allPublished} onClick={() => navigate('/app')}>
+        Finish and go to your dashboard <ArrowRight className="size-4" aria-hidden />
       </Button>
     </>
   )

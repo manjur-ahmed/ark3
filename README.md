@@ -44,7 +44,7 @@ npm run start:gateway                 # terminal 3: gateway on :3001
 cd ../web && npm install && npm run dev   # terminal 4: http://localhost:5173
 ```
 
-Then create a workspace. Sign-up drops you into the onboarding wizard (`/onboarding`): **Add your APIs** (one RapidAPI key + the RapidAPI links of APIs you subscribe to; ark3 reads each public listing's endpoints, params and documented examples) → **Create API Group** (name + endpoint) → **Functions** (AI designs up to 5 functions your APIs have in common and maps each API against its documented examples; needs `OPENAI_API_KEY`) → **API key** → **Test & publish** (live calls need `ARK3_LIVE_UPSTREAMS=true` and use your real quota).
+Then create a workspace. Sign-up drops you into the onboarding wizard (`/onboarding`): **Connect platform** (RapidAPI key) → **API group** (name, generated endpoint and scoped key) → **API links** (one RapidAPI listing link per line; ark3 reads each public listing's endpoints, params and documented examples) → **Functions** (AI designs up to 5 functions your APIs have in common and maps each API against its documented examples; needs `OPENAI_API_KEY`) → **Code snippet** (cURL / JavaScript / Python) → **Test & publish** (live calls need `ARK3_LIVE_UPSTREAMS=true` and use your real quota) → dashboard.
 
 The mock marketplace path below is still available from the dashboard's Connected platforms page:
 

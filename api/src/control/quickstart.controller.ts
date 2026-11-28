@@ -17,11 +17,14 @@ import type { Session } from './session';
 
 const ImportBody = z.object({
   rapidApiKey: z.string().trim().min(8).max(200).optional(),
-  urls: z.array(z.string().trim().max(400)).min(1).max(10),
+  /** Optional: a key can be saved on its own (Connect Platform step). */
+  urls: z.array(z.string().trim().max(400)).max(10).default([]),
 });
 
 const DesignBody = z.object({
   displayName: z.string().trim().min(1).max(80).optional(),
+  /** Design into this existing group instead of creating one. */
+  groupId: z.string().uuid().optional(),
   /** Defaults to every API imported from a listing link. */
   urls: z.array(z.string().trim().max(400)).min(1).max(10).optional(),
 });
@@ -172,20 +175,30 @@ export class QuickstartController {
       throw new ApiError(502, 'ai_unavailable', (error as Error).message, true);
     }
 
-    // Group: AI-suggested name unless the customer gave one; unique slug.
-    const displayName = input.displayName ?? design.groupName;
-    let slug = slugify(displayName) || 'my-apis';
-    for (
-      let n = 2;
-      await this.db.one(`select 1 from groups where owner_namespace_id = $1 and slug = $2 and deleted_at is null`, [s.publicId, slug]);
-      n++
-    ) {
-      slug = `${slugify(displayName)}-${n}`;
+    // Use the customer's existing group, or create one (AI-suggested name unless given; unique slug).
+    let group: { id: string; slug: string; display_name: string };
+    if (input.groupId) {
+      const existing = await this.db.one(`select id, slug, display_name from groups where id = $1 and workspace_id = $2 and deleted_at is null`, [
+        input.groupId,
+        s.workspaceId,
+      ]);
+      if (!existing) throw new ApiError(404, 'not_found', 'Group not found');
+      group = existing;
+    } else {
+      const displayName = input.displayName ?? design.groupName;
+      let slug = slugify(displayName) || 'my-apis';
+      for (
+        let n = 2;
+        await this.db.one(`select 1 from groups where owner_namespace_id = $1 and slug = $2 and deleted_at is null`, [s.publicId, slug]);
+        n++
+      ) {
+        slug = `${slugify(displayName)}-${n}`;
+      }
+      group = (await this.db.one(
+        `insert into groups (workspace_id, owner_namespace_id, display_name, slug, policy) values ($1,$2,$3,$4,$5) returning id, slug, display_name`,
+        [s.workspaceId, s.publicId, displayName, slug, JSON.stringify(DEFAULT_POLICY)],
+      ))!;
     }
-    const group = await this.db.one(
-      `insert into groups (workspace_id, owner_namespace_id, display_name, slug, policy) values ($1,$2,$3,$4,$5) returning id, slug, display_name`,
-      [s.workspaceId, s.publicId, displayName, slug, JSON.stringify(DEFAULT_POLICY)],
-    );
 
     const functions: Array<Record<string, unknown>> = [];
     for (const f of design.functions) {
