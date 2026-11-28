@@ -1,7 +1,8 @@
 # TODO
 
 ## Open decisions (from the spec)
-- [ ] Exact identity of "Datalayer" (customer-specified name; shown as not available until verified)
+- [x] "Datalayer" is APILayer (confirmed by the owner 2026-11-28)
+- [ ] APILayer: access, terms for gateway use, auth pattern (see https://docs.apilayer.com/)
 - [ ] RapidAPI: permitted commercial gateway use, credential delegation, automated probes, caching, redistribution
 - [ ] Zyla: access, terms and auth pattern
 - [ ] Actual providers and entitlements for pilot customers

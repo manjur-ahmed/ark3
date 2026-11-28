@@ -19,7 +19,7 @@ api/            NestJS (Fastify) control API + gateway, SQL migrations, mock ups
   src/core        candidate loading, execution, trace persistence, health
   src/routing     router, policy, circuit breaker, metrics (pure, unit-tested)
   src/adapters    mapping DSL, output validation, internal templates (mock only)
-  src/connectors  mock / RapidAPI; Zyla and Datalayer shown as unavailable; no direct HTTPS connections (by design)
+  src/connectors  mock / RapidAPI; Zyla and APILayer shown as unavailable; no direct HTTPS connections (by design)
   src/control     dashboard API (auth, keys, connections, groups, functions, analytics)
   src/gateway     public data-plane endpoint
   mock/           synthetic upstreams (no real providers)

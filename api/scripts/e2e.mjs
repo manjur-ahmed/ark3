@@ -98,10 +98,10 @@ async function main() {
 
   const platforms = (await u1.get('/control/platforms')).body.platforms;
   const byM = Object.fromEntries(platforms.map((p) => [p.marketplace, p]));
-  check('Zyla and Datalayer are shown as not yet available', !byM.zyla.available && !byM.datalayer.available);
+  check('Zyla and APILayer are shown as not yet available', !byM.zyla.available && !byM.apilayer.available && !byM.datalayer);
   check('RapidAPI discovery capability is shown honestly as unknown', byM.rapidapi.discovery === 'unknown');
   check('direct HTTPS connections are not offered', !byM.direct && (await u1.post('/control/connections', { marketplace: 'direct', label: 'x', secret: 'abcdefgh' })).status === 400);
-  check('cannot connect an unverified platform', (await u1.post('/control/connections', { marketplace: 'datalayer', label: 'x', secret: 'abcdefgh' })).status === 422);
+  check('cannot connect an unverified platform', (await u1.post('/control/connections', { marketplace: 'apilayer', label: 'x', secret: 'abcdefgh' })).status === 422);
   check('an invalid credential is rejected', (await u1.post('/control/connections', { marketplace: 'mock', label: 'bad', secret: 'invalid' })).status === 422);
 
   const conn = await u1.post('/control/connections', { marketplace: 'mock', label: 'My mock account', secret: MOCK_SECRET });

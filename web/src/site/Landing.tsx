@@ -77,13 +77,13 @@ function RouterDiagram() {
         { name: 'API B', score: '0.94', best: true },
       ],
     },
-    { name: 'Datalayer', soon: true, apis: [{ name: 'API C', score: '0.77', best: false }] },
+    { name: 'APILayer', soon: true, apis: [{ name: 'API C', score: '0.77', best: false }] },
     { name: 'Zyla', soon: true, apis: [{ name: 'API D', score: '0.72', best: false }] },
   ]
   return (
     <figure
       className="relative mx-auto w-full max-w-md lg:max-w-none"
-      aria-label="Illustration: your app calls one stable ark3 endpoint, which routes to the best-scoring API across RapidAPI, Datalayer and Zyla"
+      aria-label="Illustration: your app calls one stable ark3 endpoint, which routes to the best-scoring API across RapidAPI, APILayer and Zyla"
     >
       {/* Your app → stable endpoint (plain card, no window chrome) */}
       <div className="rounded-xl border border-line bg-[#0b1322]">
@@ -165,7 +165,7 @@ function Hero() {
             OpenRouter for <span className="text-accent">API marketplaces</span>
           </h1>
           <p className="mx-auto mt-5 max-w-xl text-base text-ink-2 lg:mx-0">
-            Create a stable endpoint and connect to the best API services available on RapidAPI, Datalayer and Zyla
+            Create a stable endpoint and connect to the best API services available on RapidAPI, APILayer and Zyla
           </p>
           <div className="mt-8 flex flex-wrap justify-center gap-3 lg:justify-start">
             <Link to={primaryHref} className="inline-flex items-center gap-2 rounded-full bg-accent px-5 py-2.5 text-sm font-medium text-accent-ink hover:brightness-110">
@@ -404,7 +404,7 @@ const PILLARS = [
   },
   {
     title: 'Multi-platform integration',
-    body: 'Bring every marketplace account into one place and ark3 routes each request to the best API available across them. RapidAPI today, with Datalayer and Zyla on the way.',
+    body: 'Bring every marketplace account into one place and ark3 routes each request to the best API available across them. RapidAPI today, with APILayer and Zyla on the way.',
   },
   {
     title: 'Stable endpoints',

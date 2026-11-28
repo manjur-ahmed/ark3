@@ -7,7 +7,7 @@ import { UpstreamRequest } from '../adapters/mapping';
 import { loadConfig } from '../config';
 import { sendHttp } from '../net/http';
 
-export type Marketplace = 'mock' | 'rapidapi' | 'zyla' | 'datalayer';
+export type Marketplace = 'mock' | 'rapidapi' | 'zyla' | 'apilayer';
 
 export interface DiscoveredSubscription {
   template: string;
@@ -150,10 +150,10 @@ const CONNECTORS: Record<Marketplace, Connector> = {
     'Zyla API Hub',
     'Not available yet: access, terms for gateway use and the auth pattern are still being verified.',
   ),
-  datalayer: new UnverifiedConnector(
-    'datalayer',
-    'Datalayer',
-    'Not available yet: the exact platform behind this name and its integration contract have not been verified.',
+  apilayer: new UnverifiedConnector(
+    'apilayer',
+    'APILayer',
+    'Not available yet: access, terms for gateway use and the auth pattern are still being verified.',
   ),
 };
 
