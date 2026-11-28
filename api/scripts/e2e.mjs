@@ -92,7 +92,7 @@ async function main() {
   console.log('\nAccount and connection');
   const u1 = new Client();
   const signup = await u1.post('/auth/signup', { email: `e2e-${stamp}@example.com`, password: 'correct horse battery' });
-  check('signup issues a public user id and no gateway key (keys are per group)', signup.status === 201 && /^usr_/.test(signup.body.user.publicId) && !signup.body.gatewayKey, signup.body);
+  check('signup issues a public user id and no gateway key (keys are per group)', signup.status === 201 && /^[a-z0-9]{12}$/.test(signup.body.user.publicId) && !signup.body.gatewayKey, signup.body);
   const ns = signup.body.user.publicId;
   const allKey = await u1.post('/control/keys', { name: 'All groups', groups: 'all' });
   const key1 = allKey.body.secret;

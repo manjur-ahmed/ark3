@@ -10,14 +10,16 @@
 
 import { createHash } from 'node:crypto';
 import { AdapterMapping, TRANSFORMS } from '../adapters/mapping';
-import { OPERATIONS, OperationDefinition, latestOperation } from '../operations/registry';
+import { OPERATIONS, OperationDefinition } from '../operations/registry';
 
-export const PROMPT_VERSION = 'normalise-v2';
+export const PROMPT_VERSION = 'normalise-v3';
 
 // Which transforms can produce each canonical type (mirrors validateMapping).
 const TRANSFORMS_FOR_TYPE: Record<string, string[]> = {
   string: ['string', 'string_from_number'],
   integer: ['int_strict', 'int_from_string'],
+  number: ['number_strict', 'number_from_string', 'int_strict', 'int_from_string'],
+  list: ['list'],
   boolean: ['boolean'],
   datetime: ['iso_datetime', 'unix_seconds', 'unix_millis'],
   url: ['url_https'],
@@ -59,13 +61,24 @@ export function redactSample(value: unknown, depth = 0): unknown {
 
 export const sampleHash = (sample: unknown) => createHash('sha256').update(JSON.stringify(sample)).digest('hex');
 
-function responseSchema() {
+const elementSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['from', 'to', 'transform'],
+  properties: {
+    from: { type: 'string', description: 'JSON Pointer relative to each list element, e.g. /price' },
+    to: { type: 'string', description: 'Element field name' },
+    transform: { type: 'string', enum: TRANSFORMS.filter((t) => t !== 'list') },
+  },
+};
+
+function responseSchema(ops: OperationDefinition[]) {
   return {
     type: 'object',
     additionalProperties: false,
     required: ['operation', 'pathTemplate', 'requestParams', 'responseFields', 'sampleInput', 'confidence', 'notes'],
     properties: {
-      operation: { type: 'string', enum: [...OPERATIONS.map((o) => o.slug), 'none'] },
+      operation: { type: 'string', enum: [...ops.map((o) => o.slug), 'none'] },
       pathTemplate: { type: 'string', description: 'Endpoint path with {param} in place of the identifier, or empty if unchanged.' },
       requestParams: {
         type: 'array',
@@ -85,11 +98,12 @@ function responseSchema() {
         items: {
           type: 'object',
           additionalProperties: false,
-          required: ['from', 'to', 'transform'],
+          required: ['from', 'to', 'transform', 'each'],
           properties: {
             from: { type: 'string', description: 'JSON Pointer into the sample response, e.g. /data/likes' },
             to: { type: 'string', description: 'Canonical output path, e.g. like_count or author.username' },
             transform: { type: 'string', enum: [...TRANSFORMS] },
+            each: { type: 'array', description: 'For transform "list" only: element mappings; otherwise empty.', items: elementSchema },
           },
         },
       },
@@ -114,6 +128,7 @@ Rules:
 - Choose the single canonical operation this endpoint serves, or "none" if it doesn't clearly match one.
 - requestParams: map every canonical input field to the upstream parameter that carries it (query, path, body or header).
 - responseFields: JSON Pointers into the SAMPLE RESPONSE only. Never invent a field that is not present in the sample. Omit canonical fields the sample doesn't contain (they will be null).
+- A list output (transform "list") points at an array; map each element's fields in "each" with pointers relative to the element. Non-list fields have an empty "each".
 - Each output field lists its allowedTransforms. Use ONLY one of those, chosen to fit the sample value: e.g. a string field whose sample value is the number 1001 -> string_from_number; an integer field whose sample is "42" -> int_from_string, 42 -> int_strict; unix seconds -> unix_seconds.
 - sampleInput: the canonical input values that produced this sample, taken from the example request.
 - If the identifier appears inside the path, return pathTemplate with {name} in its place and map it with in: "path".
@@ -137,8 +152,9 @@ export async function proposeWithOpenAi(
   sampleRequest: SampleRequest | null,
   sampleResponse: unknown,
   fetchImpl: typeof fetch = fetch,
+  ops: OperationDefinition[] = OPERATIONS,
 ): Promise<AiProposal> {
-  const contracts = OPERATIONS.map((o) => ({
+  const contracts = ops.map((o) => ({
     operation: o.slug,
     input: o.input.map((f) => ({ field: f.name, description: f.description, example: f.example })),
     output: o.output.map((f) => ({
@@ -147,6 +163,7 @@ export async function proposeWithOpenAi(
       required: f.required,
       description: f.description,
       allowedTransforms: TRANSFORMS_FOR_TYPE[f.type],
+      ...(f.itemFields ? { itemFields: f.itemFields.map((it) => ({ ...it, allowedTransforms: TRANSFORMS_FOR_TYPE[it.type] })) } : {}),
     })),
   }));
   const user = JSON.stringify({
@@ -170,7 +187,7 @@ export async function proposeWithOpenAi(
           { role: 'system', content: SYSTEM },
           { role: 'user', content: user },
         ],
-        response_format: { type: 'json_schema', json_schema: { name: 'ark3_mapping', strict: true, schema: responseSchema() } },
+        response_format: { type: 'json_schema', json_schema: { name: 'ark3_mapping', strict: true, schema: responseSchema(ops) } },
       }),
     });
   } finally {
@@ -190,8 +207,11 @@ export async function proposeWithOpenAi(
     notes: string;
   };
   return {
-    operation: out.operation === 'none' ? null : (latestOperation(out.operation) ?? null),
-    mapping: { request: { params: out.requestParams }, response: { fields: out.responseFields } },
+    operation: out.operation === 'none' ? null : (ops.find((o) => o.slug === out.operation) ?? null),
+    mapping: {
+      request: { params: out.requestParams },
+      response: { fields: out.responseFields.map((f) => (f.transform === 'list' ? f : { from: f.from, to: f.to, transform: f.transform })) },
+    },
     sampleInput: Object.fromEntries(out.sampleInput.map((p) => [p.field, p.value])),
     pathTemplate: out.pathTemplate && out.pathTemplate.includes('{') ? out.pathTemplate : null,
     confidence: Math.max(0, Math.min(1, Number(out.confidence) || 0)),

@@ -1,7 +1,16 @@
 // Canonical operations: the stable contracts customers call. A published
 // version is never edited; a breaking change is a new version.
 
-export type FieldType = 'string' | 'integer' | 'boolean' | 'datetime' | 'url';
+export type ScalarType = 'string' | 'integer' | 'number' | 'boolean' | 'datetime' | 'url';
+export type FieldType = ScalarType | 'list';
+
+/** A field inside each element of a list output (one level, scalars only). */
+export interface ItemField {
+  path: string;
+  type: ScalarType;
+  required: boolean;
+  description: string;
+}
 
 export interface OutputField {
   /** Dotted path in the canonical `data` object, e.g. author.username */
@@ -12,6 +21,8 @@ export interface OutputField {
   /** The output must equal this input field (identity match). */
   identityOf?: string;
   caseInsensitive?: boolean;
+  /** For type 'list': the shape of each element. */
+  itemFields?: ItemField[];
 }
 
 export interface InputField {
@@ -19,6 +30,8 @@ export interface InputField {
   pattern: RegExp;
   description: string;
   example: string;
+  /** Defaults to true. Optional inputs may be omitted by the caller. */
+  required?: boolean;
 }
 
 export interface OperationDefinition {
@@ -26,7 +39,7 @@ export interface OperationDefinition {
   version: string; // 1.0
   functionSlug: string; // default slug inside a group: get_post
   title: string;
-  /** Exactly these fields, all required (one supported identifier per operation in the MVP). */
+  /** Only these fields; required ones must be present. */
   input: InputField[];
   output: OutputField[];
   capabilities: Record<string, boolean>;
@@ -122,6 +135,7 @@ export function validateInput(op: OperationDefinition, body: unknown): InputChec
   const value: Record<string, string> = {};
   for (const field of op.input) {
     const v = record[field.name];
+    if (v === undefined && field.required === false) continue;
     if (typeof v !== 'string') return { ok: false, message: `${field.name} is required and must be a string` };
     if (!field.pattern.test(v)) return { ok: false, message: `${field.name} is not in a supported format` };
     value[field.name] = v;
@@ -132,22 +146,38 @@ export function validateInput(op: OperationDefinition, body: unknown): InputChec
 /** JSON Schema 2020-12 rendering, for docs and the dashboard. */
 export function outputJsonSchema(op: OperationDefinition): Record<string, unknown> {
   const root: any = { type: 'object', properties: {}, required: [] as string[] };
-  const typeOf = (t: FieldType) =>
-    t === 'integer'
-      ? { type: 'integer', minimum: 0 }
-      : t === 'boolean'
-        ? { type: 'boolean' }
-        : t === 'datetime'
-          ? { type: 'string', format: 'date-time' }
-          : t === 'url'
-            ? { type: 'string', format: 'uri' }
-            : { type: 'string' };
+  const typeOf = (t: FieldType, itemFields?: ItemField[]): any =>
+    t === 'list'
+      ? {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: Object.fromEntries(
+              (itemFields ?? []).map((f) => [
+                f.path,
+                { ...typeOf(f.type), ...(f.required ? {} : { type: [typeOf(f.type).type, 'null'] }), description: f.description },
+              ]),
+            ),
+            required: (itemFields ?? []).filter((f) => f.required).map((f) => f.path),
+          },
+        }
+      : t === 'integer'
+        ? { type: 'integer', minimum: 0 }
+        : t === 'number'
+          ? { type: 'number' }
+          : t === 'boolean'
+            ? { type: 'boolean' }
+            : t === 'datetime'
+              ? { type: 'string', format: 'date-time' }
+              : t === 'url'
+                ? { type: 'string', format: 'uri' }
+                : { type: 'string' };
   for (const field of op.output) {
     const parts = field.path.split('.');
     let node = root;
     parts.forEach((part, i) => {
       if (i === parts.length - 1) {
-        const base = typeOf(field.type);
+        const base = typeOf(field.type, field.itemFields);
         node.properties[part] = field.required
           ? { ...base, description: field.description }
           : { ...base, type: [base.type, 'null'], description: field.description };
@@ -171,4 +201,93 @@ export function inputJsonSchema(op: OperationDefinition): Record<string, unknown
       op.input.map((f) => [f.name, { type: 'string', pattern: f.pattern.source, description: f.description, examples: [f.example] }]),
     ),
   };
+}
+
+// ---------------------------------------------------------------------------
+// Workspace-defined (custom) operations. Stored as data; input patterns are
+// never taken from the AI: every custom input is a bounded printable string.
+// ---------------------------------------------------------------------------
+
+// eslint-disable-next-line no-control-regex -- rejecting control characters is the point
+const CUSTOM_INPUT_PATTERN = /^[^ -]{1,500}$/;
+const SCALARS: ScalarType[] = ['string', 'integer', 'number', 'boolean', 'datetime', 'url'];
+const PATH_RE = /^[a-z][a-z0-9_]{0,40}(.[a-z][a-z0-9_]{0,40}){0,2}$/;
+const NAME_RE = /^[a-z][a-z0-9_]{0,40}$/;
+
+export interface CustomOperationRow {
+  slug: string;
+  version: string;
+  title: string;
+  function_slug: string;
+  input: Array<{ name: string; description: string; example: string; required: boolean }>;
+  output: Array<{ path: string; type: FieldType; required: boolean; description: string; itemFields?: ItemField[] }>;
+}
+
+/** Structural checks for an AI- or customer-defined operation. Returns problems (empty = ok). */
+export function validateCustomOperation(row: CustomOperationRow): string[] {
+  const problems: string[] = [];
+  if (!/^[a-z0-9]+(_[a-z0-9]+)*.[a-z0-9]+(_[a-z0-9]+)*$/.test(row.slug)) problems.push(`slug "${row.slug}" is invalid`);
+  if (!/^[a-z0-9]+(_[a-z0-9]+)*$/.test(row.function_slug)) problems.push(`function slug "${row.function_slug}" is invalid`);
+  if (!row.input?.length || row.input.length > 12) problems.push('needs 1 to 12 input fields');
+  if (!row.output?.length || row.output.length > 40) problems.push('needs 1 to 40 output fields');
+  const names = new Set<string>();
+  for (const f of row.input ?? []) {
+    if (!NAME_RE.test(f.name)) problems.push(`input "${f.name}" is not a valid name`);
+    if (names.has(f.name)) problems.push(`input "${f.name}" repeated`);
+    names.add(f.name);
+  }
+  if (!(row.input ?? []).some((f) => f.required)) problems.push('at least one input must be required');
+  const paths = new Set<string>();
+  for (const f of row.output ?? []) {
+    if (!PATH_RE.test(f.path)) problems.push(`output "${f.path}" is not a valid path`);
+    if (paths.has(f.path)) problems.push(`output "${f.path}" repeated`);
+    paths.add(f.path);
+    if (f.type === 'list') {
+      if (!f.itemFields?.length || f.itemFields.length > 25) problems.push(`list "${f.path}" needs 1 to 25 item fields`);
+      for (const it of f.itemFields ?? []) {
+        if (!NAME_RE.test(it.path)) problems.push(`item field "${it.path}" is not a valid name`);
+        if (!SCALARS.includes(it.type)) problems.push(`item field "${it.path}" has an invalid type`);
+      }
+    } else if (!SCALARS.includes(f.type)) problems.push(`output "${f.path}" has an invalid type`);
+  }
+  return problems;
+}
+
+export function hydrateCustomOperation(row: CustomOperationRow): OperationDefinition {
+  return {
+    slug: row.slug,
+    version: row.version,
+    functionSlug: row.function_slug,
+    title: row.title,
+    input: row.input.map((f) => ({
+      name: f.name,
+      description: f.description,
+      example: f.example,
+      required: f.required,
+      pattern: CUSTOM_INPUT_PATTERN,
+    })),
+    output: row.output.map((f) => ({ path: f.path, type: f.type, required: f.required, description: f.description, itemFields: f.itemFields })),
+    capabilities: { custom: true },
+  };
+}
+
+/** Built-in operations plus a workspace's custom ones. */
+export class OperationCatalog {
+  constructor(private readonly custom: OperationDefinition[]) {}
+  all(): OperationDefinition[] {
+    return [...OPERATIONS, ...this.custom];
+  }
+  get(slug: string, version: string): OperationDefinition | undefined {
+    return getOperation(slug, version) ?? this.custom.find((o) => o.slug === slug && o.version === version);
+  }
+  latest(slug: string): OperationDefinition | undefined {
+    return latestOperation(slug) ?? this.custom.filter((o) => o.slug === slug).sort((a, b) => b.version.localeCompare(a.version))[0];
+  }
+}
+
+export async function loadCatalog(db: { many: (sql: string, params?: unknown[]) => Promise<any[]> }, workspaceId: string): Promise<OperationCatalog> {
+  const rows = (await db.many(`select slug, version, title, function_slug, input, output from custom_operations where workspace_id = $1`, [
+    workspaceId,
+  ])) as CustomOperationRow[];
+  return new OperationCatalog(rows.map(hydrateCustomOperation));
 }

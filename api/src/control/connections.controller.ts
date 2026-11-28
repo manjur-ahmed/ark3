@@ -9,7 +9,7 @@ import { loadConfig } from '../config';
 import { connectorFor, MARKETPLACES } from '../connectors/connectors';
 import { Db } from '../db/db';
 import { assertPublicHost, checkUrlShape, UnsafeUrlError } from '../net/ssrf';
-import { latestOperation, validateInput } from '../operations/registry';
+import { loadCatalog, validateInput } from '../operations/registry';
 import { audit, CurrentSession, parse, SessionGuard } from './session';
 import type { Session } from './session';
 
@@ -235,7 +235,7 @@ export class ConnectionsController {
       throw new ApiError(422, 'unsafe_url', error instanceof UnsafeUrlError ? error.message : 'URL rejected');
     }
     if (input.mapping) {
-      const op = latestOperation(input.mapping.operation);
+      const op = (await loadCatalog(this.db, s.workspaceId)).latest(input.mapping.operation);
       if (!op) throw badRequest('Unknown canonical operation');
       const problems = validateMapping(input.mapping.mapping, op);
       if (problems.length) throw new ApiError(422, 'mapping_invalid', problems.join('; '));
@@ -265,7 +265,9 @@ export class ConnectionsController {
         input.staticHeaders,
         input.costMicros,
         input.quotaNote ?? null,
-        input.mapping ? { ...input.mapping, operationVersion: latestOperation(input.mapping.operation)!.version } : null,
+        input.mapping
+          ? { ...input.mapping, operationVersion: (await loadCatalog(this.db, s.workspaceId)).latest(input.mapping.operation)!.version }
+          : null,
         input.sampleRequest ?? null,
       ],
     );

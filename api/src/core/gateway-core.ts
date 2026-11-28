@@ -5,7 +5,7 @@ import { connectorFor } from '../connectors/connectors';
 import { Db } from '../db/db';
 import { HttpResult, sendHttp } from '../net/http';
 import { assertPublicHost, checkUrlShape, UnsafeUrlError } from '../net/ssrf';
-import { getOperation, OperationDefinition, validateInput } from '../operations/registry';
+import { loadCatalog, OperationDefinition, validateInput } from '../operations/registry';
 import { CircuitBreaker } from '../routing/circuit';
 import { effectivePolicy, RoutingPolicy } from '../routing/policy';
 import { circuitScope, RouteCandidate, RouteResult, Router } from '../routing/router';
@@ -122,7 +122,7 @@ export class GatewayCore {
       [functionId, workspaceId, allowDraft],
     );
     if (!row) return undefined;
-    const operation = getOperation(row.operation, row.operation_version);
+    const operation = (await loadCatalog(this.db, workspaceId)).get(row.operation, row.operation_version);
     if (!operation) return undefined;
     return { id: row.id, slug: row.slug, groupId: row.group_id, workspaceId, operation, policy: effectivePolicy(row.policy, row.policy_override) };
   }

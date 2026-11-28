@@ -13,6 +13,7 @@ import { GroupsController } from './control/groups.controller';
 import { KeysController } from './control/keys.controller';
 import { ObservabilityController } from './control/observability.controller';
 import { OnboardingController } from './control/onboarding.controller';
+import { QuickstartController } from './control/quickstart.controller';
 import { SessionGuard } from './control/session';
 import { CoreModule } from './core/core.module';
 
@@ -26,6 +27,7 @@ import { CoreModule } from './core/core.module';
     FunctionsController,
     ObservabilityController,
     OnboardingController,
+    QuickstartController,
   ],
   // GroupsController is also a provider so FunctionsController can reuse its ownership checks.
   providers: [SessionGuard, GroupsController],

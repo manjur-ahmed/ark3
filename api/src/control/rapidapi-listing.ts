@@ -1,0 +1,235 @@
+// Reads an API's public RapidAPI listing page (the same docs a developer sees
+// in the browser) to learn its host, endpoints, parameters and examples.
+// Only https://rapidapi.com/<owner>/api/<slug> is accepted; one bounded fetch
+// per link the customer pastes. Nothing here uses the customer's key.
+// Whether automated reads of listing pages are permitted is an open terms
+// question (TODO.md); keep usage to explicit, customer-initiated imports.
+
+const LISTING = /^https:\/\/rapidapi\.com\/([A-Za-z0-9_.-]{1,80})\/api\/([A-Za-z0-9_.-]{1,120})\/?(?:[?#].*)?$/;
+const MAX_PAGE_BYTES = 6_000_000;
+
+export interface ListingParam {
+  name: string;
+  in: 'query' | 'path' | 'header' | 'body';
+  required: boolean;
+  description: string;
+  example?: string;
+}
+
+export interface ListingEndpoint {
+  method: 'GET' | 'POST';
+  route: string;
+  name: string;
+  description: string;
+  params: ListingParam[];
+  bodyExample?: Record<string, unknown>;
+  responseExample?: unknown;
+}
+
+export interface Listing {
+  url: string;
+  owner: string;
+  slug: string;
+  title: string;
+  host: string;
+  endpoints: ListingEndpoint[];
+}
+
+export class ListingError extends Error {}
+
+export function parseListingUrl(raw: string): { owner: string; slug: string; url: string } {
+  const m = LISTING.exec(raw.trim());
+  if (!m) throw new ListingError(`"${raw}" isn't a RapidAPI listing link (expected https://rapidapi.com/<provider>/api/<name>)`);
+  return { owner: m[1], slug: m[2], url: `https://rapidapi.com/${m[1]}/api/${m[2]}` };
+}
+
+/** Concatenate the Next.js flight payload chunks embedded in the page. */
+export function decodeFlight(html: string): string {
+  const re = /self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)/g;
+  let m: RegExpExecArray | null;
+  let txt = '';
+  while ((m = re.exec(html))) txt += JSON.parse(m[1]) as string;
+  return txt;
+}
+
+/** Parse the JSON value starting at `start` (object or array) by bracket matching. */
+function parseJsonAt(txt: string, start: number): unknown {
+  const open = txt[start];
+  const close = open === '[' ? ']' : '}';
+  let depth = 0;
+  let inStr = false;
+  let esc = false;
+  for (let i = start; i < txt.length; i++) {
+    const c = txt[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (c === '\\') esc = true;
+      else if (c === '"') inStr = false;
+      continue;
+    }
+    if (c === '"') inStr = true;
+    else if (c === open) depth++;
+    else if (c === close && --depth === 0) return JSON.parse(txt.slice(start, i + 1));
+  }
+  throw new ListingError('Listing data was truncated');
+}
+
+const trim = (s: unknown, n: number) => (typeof s === 'string' ? (s.length > n ? `${s.slice(0, n)}…` : s) : '');
+
+function example(p: any): string | undefined {
+  const v = p?.example ?? p?.schema?.example ?? p?.schema?.default;
+  return v === undefined || v === null ? undefined : String(v).slice(0, 300);
+}
+
+function responseExampleOf(op: any): unknown {
+  const content = op?.responses?.['200']?.content ?? op?.responses?.['201']?.content ?? {};
+  const json = content['application/json'] ?? Object.values(content)[0];
+  if (!json) return undefined;
+  if (json.example !== undefined) return json.example;
+  const first = json.examples && Object.values(json.examples)[0];
+  if (first && typeof first === 'object' && 'value' in first) return first.value;
+  return json.schema?.example;
+}
+
+/** Resolve a local "#/components/..." reference, one level deep. */
+function deref(spec: any, node: any): any {
+  if (node && typeof node.$ref === 'string' && node.$ref.startsWith('#/')) {
+    return node.$ref
+      .slice(2)
+      .split('/')
+      .reduce((n: any, k: string) => (n && typeof n === 'object' ? n[k] : undefined), spec);
+  }
+  return node;
+}
+
+/** JSON request body: documented params (from the schema) and an example body. */
+function requestBodyOf(spec: any, op: any): { params: ListingParam[]; example?: Record<string, unknown> } {
+  const content = deref(spec, op?.requestBody)?.content?.['application/json'];
+  if (!content) return { params: [] };
+  const schema = deref(spec, content.schema) ?? {};
+  const props: Record<string, any> = schema.properties ?? {};
+  const required = new Set<string>(Array.isArray(schema.required) ? schema.required : []);
+  const params: ListingParam[] = Object.entries(props)
+    .slice(0, 40)
+    .map(([name, raw]) => {
+      const p = deref(spec, raw) ?? {};
+      return {
+        name,
+        in: 'body' as const,
+        required: required.has(name),
+        description: trim(p.description, 300),
+        example: example({ example: p.example, schema: p }),
+      };
+    });
+  let ex: unknown = content.example ?? schema.example;
+  if (ex === undefined && content.examples) {
+    const first = Object.values(content.examples)[0] as any;
+    ex = first?.value;
+  }
+  if (ex === undefined) {
+    const built = Object.fromEntries(params.filter((p) => p.example !== undefined && p.required).map((p) => [p.name, p.example]));
+    if (Object.keys(built).length) ex = built;
+  }
+  return { params, example: ex && typeof ex === 'object' && !Array.isArray(ex) ? (ex as Record<string, unknown>) : undefined };
+}
+
+/** Extract host, endpoints and (when published) the OpenAPI details from page HTML. */
+export function parseListingHtml(html: string, ref: { owner: string; slug: string; url: string }): Listing {
+  const flight = decodeFlight(html);
+  if (!flight) throw new ListingError('Couldn’t read this listing page');
+
+  // The API version object carries the endpoint list and a pointer to the spec chunk.
+  const at = flight.indexOf('"apiVersionType"');
+  const versionStart = at < 0 ? -1 : flight.lastIndexOf('{"id":"apiversion_', at);
+  if (versionStart < 0) throw new ListingError('No endpoints found on this listing');
+  const version = parseJsonAt(flight, versionStart) as { endpoints?: any[]; spec?: string | null };
+
+  // Host: the most frequent *.p.rapidapi.com on the page.
+  const counts = new Map<string, number>();
+  for (const h of html.match(/[a-z0-9-]+\.p\.rapidapi\.com/g) ?? []) counts.set(h, (counts.get(h) ?? 0) + 1);
+  const host = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+  if (!host) throw new ListingError('Couldn’t find this API’s host');
+
+  let spec: any = null;
+  if (typeof version.spec === 'string' && version.spec.startsWith('$')) {
+    const id = version.spec.slice(1);
+    const m = new RegExp(`(?:^|[^0-9a-f])${id}:T[0-9a-f]+,`).exec(flight);
+    if (m) {
+      const start = flight.indexOf('{', m.index + m[0].length - 1);
+      try {
+        spec = parseJsonAt(flight, start);
+      } catch {
+        spec = null;
+      }
+    }
+  }
+
+  const endpoints: ListingEndpoint[] = [];
+  for (const e of version.endpoints ?? []) {
+    const method = String(e.method).toUpperCase();
+    if (e.isGraphQL || (method !== 'GET' && method !== 'POST') || typeof e.route !== 'string') continue;
+    const op = spec?.paths?.[e.route]?.[method.toLowerCase()];
+    const params: ListingParam[] = (op?.parameters ?? [])
+      .filter((p: any) => ['query', 'path', 'header'].includes(p?.in) && typeof p?.name === 'string')
+      .filter((p: any) => !/^x-rapidapi-/i.test(p.name))
+      .slice(0, 40)
+      .map((p: any) => ({
+        name: p.name,
+        in: p.in,
+        required: Boolean(p.required) || p.in === 'path',
+        description: trim(p.description, 300),
+        example: example(p),
+      }));
+    const body = requestBodyOf(spec, op);
+    params.push(...body.params);
+    endpoints.push({
+      method: method,
+      route: e.route,
+      name: trim(e.name || op?.summary || e.route, 120),
+      description: trim(e.description || op?.description, 1500),
+      params,
+      bodyExample: body.example,
+      responseExample: responseExampleOf(op),
+    });
+  }
+  if (!endpoints.length) throw new ListingError('No REST endpoints found on this listing');
+  return { url: ref.url, owner: ref.owner, slug: ref.slug, title: trim(spec?.info?.title || ref.slug, 120), host, endpoints };
+}
+
+export async function fetchListing(rawUrl: string, fetchImpl: typeof fetch = fetch): Promise<Listing> {
+  const ref = parseListingUrl(rawUrl);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15_000);
+  try {
+    const res = await fetchImpl(ref.url, {
+      signal: controller.signal,
+      redirect: 'manual',
+      headers: { accept: 'text/html', 'user-agent': 'ark3-importer/1.0' },
+    });
+    if (res.status !== 200) throw new ListingError(`RapidAPI returned HTTP ${res.status} for this listing`);
+    const html = await res.text();
+    if (html.length > MAX_PAGE_BYTES) throw new ListingError('Listing page is unexpectedly large');
+    return parseListingHtml(html, ref);
+  } catch (error) {
+    if (error instanceof ListingError) throw error;
+    throw new ListingError(controller.signal.aborted ? 'Timed out reading the listing' : 'Couldn’t reach RapidAPI');
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Example request for an endpoint from its documented examples (required params only). */
+export function sampleRequestFor(e: ListingEndpoint): {
+  query: Record<string, string>;
+  pathParams: Record<string, string>;
+  body?: Record<string, unknown>;
+} {
+  const query: Record<string, string> = {};
+  const pathParams: Record<string, string> = {};
+  for (const p of e.params) {
+    if (!p.required || p.example === undefined) continue;
+    if (p.in === 'query') query[p.name] = p.example;
+    else if (p.in === 'path') pathParams[p.name] = p.example;
+  }
+  return { query, pathParams, ...(e.bodyExample ? { body: e.bodyExample } : {}) };
+}

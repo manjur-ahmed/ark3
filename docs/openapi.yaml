@@ -108,7 +108,7 @@ components:
       name: user_id
       in: path
       required: true
-      schema: { type: string, pattern: '^usr_[a-z0-9]{10,32}$' }
+      schema: { type: string, pattern: '^[a-z0-9]{10,32}$' }
     GroupSlug:
       name: group_slug
       in: path

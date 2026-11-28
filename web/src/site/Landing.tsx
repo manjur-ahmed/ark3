@@ -90,7 +90,7 @@ function RouterDiagram() {
         <p className="px-4 pt-3 text-[11px] text-ink-3">Your app calls one stable endpoint</p>
         <div className="flex items-center gap-2 px-4 pt-1.5 pb-3 font-mono text-[11px] sm:text-xs">
           <span className="rounded bg-accent/15 px-1.5 py-0.5 font-semibold text-accent">POST</span>
-          <span className="truncate text-ink-2">api.ark3.io/usr_123/instagram-apis/get_post</span>
+          <span className="truncate text-ink-2">api.ark3.io/k7m2q9x4ab3c/instagram-apis/get_post</span>
         </div>
       </div>
 
@@ -251,7 +251,7 @@ const FEATURES: Feature[] = [
       <div className="space-y-3">
         <WindowChrome title="your-app.ts">
           <pre className="overflow-x-auto p-4 font-mono text-[11px] leading-relaxed text-ink-2">
-            {`await fetch('https://api.ark3.io/usr_123/instagram-apis/get_post', {
+            {`await fetch('https://api.ark3.io/k7m2q9x4ab3c/instagram-apis/get_post', {
   method: 'POST',
   headers: { Authorization: \`Bearer \${ARK3_KEY}\` },
   body: JSON.stringify({ shortcode: 'example123' }),

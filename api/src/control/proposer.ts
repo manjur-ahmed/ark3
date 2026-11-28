@@ -10,7 +10,7 @@ import { AdapterMapping, applyResponseMapping, validateMapping } from '../adapte
 import { checkOutput } from '../adapters/validate-output';
 import { templateByKey } from '../adapters/templates';
 import { Db } from '../db/db';
-import { getOperation, OperationDefinition, validateInput } from '../operations/registry';
+import { loadCatalog, OperationDefinition, validateInput } from '../operations/registry';
 
 export interface MappingSource {
   operation: string;
@@ -87,11 +87,12 @@ export async function proposeForGroup(db: Db, workspaceId: string, groupId: stri
       where gs.group_id = $2 and gs.enabled`,
     [workspaceId, groupId],
   );
+  const catalog = await loadCatalog(db, workspaceId);
   const byOp = new Map<string, { op: OperationDefinition; candidates: any[] }>();
   const unmapped: Array<{ groupSourceId: string; endpointName: string; reason: string }> = [];
   for (const s of sources) {
     const source = mappingSourceFor(s);
-    const op = source && getOperation(source.operation, source.operationVersion);
+    const op = source && catalog.get(source.operation, source.operationVersion);
     if (!source || !op) {
       unmapped.push({
         groupSourceId: s.group_source_id,
@@ -112,6 +113,7 @@ export async function proposeForGroup(db: Db, workspaceId: string, groupId: stri
       provenance: source.provenance,
       mapping: source.mapping,
       tests,
+      sampleInput: source.fixture.input,
       valid: tests.every((t) => t.passed),
     });
     byOp.set(op.slug, entry);

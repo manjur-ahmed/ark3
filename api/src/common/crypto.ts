@@ -42,7 +42,7 @@ export function randomToken(length: number, alphabet = ALPHABET): string {
   return out.join('');
 }
 
-export const newPublicUserId = () => `usr_${randomToken(12)}`;
+export const newPublicUserId = () => randomToken(12);
 export const newRequestId = () => `req_${randomToken(20)}`;
 
 /** Gateway keys: 40 random base62 chars, ~238 bits. Only the sha256 is stored. */

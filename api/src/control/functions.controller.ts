@@ -6,7 +6,7 @@ import { ApiError, badRequest, notFound } from '../common/http-error';
 import { loadConfig } from '../config';
 import { GatewayCore } from '../core/gateway-core';
 import { Db } from '../db/db';
-import { getOperation, inputJsonSchema, latestOperation, outputJsonSchema, validateInput } from '../operations/registry';
+import { inputJsonSchema, loadCatalog, outputJsonSchema, validateInput } from '../operations/registry';
 import { effectivePolicy, parsePolicy } from '../routing/policy';
 import { GroupsController } from './groups.controller';
 import { mappingSourceFor, proposeForGroup, testMapping } from './proposer';
@@ -66,7 +66,7 @@ export class FunctionsController {
   async createDraft(@CurrentSession() s: Session, @Param('groupId', ParseUUIDPipe) groupId: string, @Body() body: unknown) {
     await this.groups.ownedGroup(s, groupId);
     const input = parse(CreateDraft, body);
-    const op = latestOperation(input.operation);
+    const op = (await loadCatalog(this.db, s.workspaceId)).latest(input.operation);
     if (!op) throw badRequest('Unknown canonical operation');
     const slug = input.slug ?? op.functionSlug;
     if (input.exampleInput) {
@@ -152,7 +152,7 @@ export class FunctionsController {
   async get(@CurrentSession() s: Session, @Param('groupId', ParseUUIDPipe) groupId: string, @Param('functionId', ParseUUIDPipe) functionId: string) {
     const fn = await this.ownedFunction(s, groupId, functionId);
     const group = await this.groups.ownedGroup(s, groupId);
-    const op = getOperation(fn.operation, fn.operation_version)!;
+    const op = (await loadCatalog(this.db, s.workspaceId)).get(fn.operation, fn.operation_version)!;
     const candidates = await this.db.many(
       `select fc.id, fc.priority, fc.enabled, gs.enabled as source_enabled, e.id as endpoint_id, e.name as endpoint_name, e.cost_micros,
               p.supplier, p.failure_domain, c.status as connection_status, c.marketplace,
@@ -197,7 +197,7 @@ export class FunctionsController {
     const input = parse(UpdateFunction, body);
     if (input.exampleInput !== undefined) {
       const current = await this.ownedFunction(s, groupId, functionId);
-      const op = getOperation(current.operation, current.operation_version)!;
+      const op = (await loadCatalog(this.db, s.workspaceId)).get(current.operation, current.operation_version)!;
       const check = validateInput(op, input.exampleInput);
       if (!check.ok) throw badRequest(`Example payload: ${check.message}`, 'invalid_example');
       await this.db.many(`update group_functions set example_input = $2 where id = $1`, [functionId, JSON.stringify(input.exampleInput)]);
@@ -237,7 +237,7 @@ export class FunctionsController {
   ) {
     const fn = await this.ownedFunction(s, groupId, functionId);
     const { candidateIds } = parse(z.object({ candidateIds: z.array(z.string().uuid()).optional() }), body);
-    const op = getOperation(fn.operation, fn.operation_version)!;
+    const op = (await loadCatalog(this.db, s.workspaceId)).get(fn.operation, fn.operation_version)!;
     const result = await this.db.tx(async (client) => {
       const rows = (
         await client.query(

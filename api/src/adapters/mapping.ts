@@ -3,7 +3,9 @@
 // encoded as values (never interpolated into anything executable). No eval,
 // no generated code, no regex supplied by the mapping, no target URLs.
 
-import { OperationDefinition, OutputField } from '../operations/registry';
+import { FieldType, OperationDefinition } from '../operations/registry';
+
+const MAX_LIST_ITEMS = 100;
 
 export const TRANSFORMS = [
   'string', // must already be a string
@@ -15,6 +17,9 @@ export const TRANSFORMS = [
   'unix_seconds', // integer seconds -> UTC ISO
   'unix_millis', // integer milliseconds -> UTC ISO
   'url_https', // https URL string
+  'number_strict', // must already be a finite number (prices, ratings)
+  'number_from_string', // "12.50" -> 12.5; rejects "12,50", "1e3", "12€"
+  'list', // array -> list output; elements mapped by `each`
 ] as const;
 export type Transform = (typeof TRANSFORMS)[number];
 
@@ -31,6 +36,8 @@ export interface FieldMapping {
   /** Canonical output path, e.g. like_count */
   to: string;
   transform: Transform;
+  /** For transform 'list': element mappings, with pointers relative to each element. */
+  each?: FieldMapping[];
 }
 
 export interface AdapterMapping {
@@ -89,7 +96,9 @@ export function validateMapping(mapping: unknown, op: OperationDefinition): stri
     if (p.in === 'header' && RESERVED_HEADERS.has(String(p.name).toLowerCase())) problems.push(`header "${p.name}" is reserved`);
     mappedInputs.add(p.from);
   }
-  for (const name of inputNames) if (!mappedInputs.has(name)) problems.push(`input field "${name}" is not sent upstream`);
+  for (const field of op.input) {
+    if (field.required !== false && !mappedInputs.has(field.name)) problems.push(`input field "${field.name}" is not sent upstream`);
+  }
 
   const outputs = new Map(op.output.map((f) => [f.path, f]));
   const seen = new Set<string>();
@@ -100,9 +109,27 @@ export function validateMapping(mapping: unknown, op: OperationDefinition): stri
     seen.add(f.to);
     if (typeof f.from !== 'string' || !POINTER.test(f.from)) problems.push(`"${f.from}" is not a valid JSON Pointer`);
     if (!TRANSFORMS.includes(f.transform)) problems.push(`transform "${f.transform}" is not allowed`);
-    else if (target && !transformProduces(f.transform, target)) {
+    else if (target && !transformProduces(f.transform, target.type)) {
       problems.push(`transform "${f.transform}" cannot produce ${target.type} for "${f.to}"`);
     }
+    if (target?.type === 'list') {
+      const items = new Map((target.itemFields ?? []).map((it) => [it.path, it]));
+      const seenItems = new Set<string>();
+      if (!Array.isArray(f.each) || f.each.length === 0) problems.push(`list "${f.to}" needs element mappings`);
+      for (const e of f.each ?? []) {
+        const it = items.get(e.to);
+        if (!it) problems.push(`"${f.to}" maps unknown element field "${e.to}"`);
+        if (seenItems.has(e.to)) problems.push(`element field "${f.to}.${e.to}" mapped twice`);
+        seenItems.add(e.to);
+        if (typeof e.from !== 'string' || !POINTER.test(e.from)) problems.push(`"${e.from}" is not a valid JSON Pointer`);
+        if (!TRANSFORMS.includes(e.transform) || e.transform === 'list') problems.push(`element transform "${e.transform}" is not allowed`);
+        else if (it && !transformProduces(e.transform, it.type))
+          problems.push(`transform "${e.transform}" cannot produce ${it.type} for "${f.to}.${e.to}"`);
+      }
+      for (const it of target.itemFields ?? []) {
+        if (it.required && !seenItems.has(it.path)) problems.push(`required element field "${f.to}.${it.path}" is not mapped`);
+      }
+    } else if (f.each) problems.push(`"${f.to}" is not a list`);
   }
   for (const field of op.output) {
     if (field.required && !seen.has(field.path)) problems.push(`required output field "${field.path}" is not mapped`);
@@ -110,8 +137,12 @@ export function validateMapping(mapping: unknown, op: OperationDefinition): stri
   return problems;
 }
 
-function transformProduces(t: Transform, field: OutputField): boolean {
-  switch (field.type) {
+function transformProduces(t: Transform, type: FieldType): boolean {
+  switch (type) {
+    case 'list':
+      return t === 'list';
+    case 'number':
+      return t === 'number_strict' || t === 'number_from_string' || t === 'int_strict' || t === 'int_from_string';
     case 'string':
       return t === 'string' || t === 'string_from_number';
     case 'integer':
@@ -122,6 +153,8 @@ function transformProduces(t: Transform, field: OutputField): boolean {
       return t === 'iso_datetime' || t === 'unix_seconds' || t === 'unix_millis';
     case 'url':
       return t === 'url_https';
+    default:
+      return false;
   }
 }
 
@@ -133,7 +166,7 @@ export function buildUpstreamRequest(mapping: AdapterMapping, endpoint: Endpoint
   const body: Record<string, string> = {};
   for (const p of mapping.request.params) {
     const value = input[p.from];
-    if (value === undefined) throw new MappingError(`missing input ${p.from}`);
+    if (value === undefined) continue; // optional input not supplied (required ones are validated earlier)
     if (p.in === 'path') {
       const token = `{${p.name}}`;
       if (!path.includes(token)) throw new MappingError(`path has no ${token} placeholder`);
@@ -207,6 +240,15 @@ export function applyTransform(t: Transform, value: unknown): unknown {
     case 'unix_millis':
       if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw new MappingError('expected unix millis');
       return toIso(value);
+    case 'number_strict':
+      if (typeof value !== 'number' || !Number.isFinite(value)) throw new MappingError('expected number');
+      return value;
+    case 'number_from_string':
+      if (typeof value === 'number') return applyTransform('number_strict', value);
+      if (typeof value !== 'string' || !/^-?(0|[1-9][0-9]{0,14})(\.[0-9]{1,8})?$/.test(value)) throw new MappingError('expected decimal string');
+      return Number(value);
+    case 'list':
+      throw new MappingError('lists are mapped by applyResponseMapping');
     case 'url_https': {
       if (typeof value !== 'string') throw new MappingError('expected URL string');
       let u: URL;
@@ -240,6 +282,30 @@ export function applyResponseMapping(mapping: AdapterMapping, op: OperationDefin
   for (const f of mapping.response.fields) {
     const raw = readPointer(payload, f.from);
     if (raw === undefined || raw === null) continue;
+    if (f.transform === 'list') {
+      if (!Array.isArray(raw)) throw new MappingError(`${f.to}: expected an array`);
+      const target = op.output.find((o) => o.path === f.to);
+      set(
+        f.to,
+        raw.slice(0, MAX_LIST_ITEMS).map((el, i) => {
+          const item: Record<string, unknown> = Object.fromEntries((target?.itemFields ?? []).map((it) => [it.path, null]));
+          for (const e of f.each ?? []) {
+            const v = readPointer(el, e.from);
+            if (v === undefined || v === null) continue;
+            try {
+              item[e.to] = applyTransform(e.transform, v);
+            } catch (error) {
+              throw new MappingError(`${f.to}[${i}].${e.to}: ${(error as Error).message}`);
+            }
+          }
+          for (const it of target?.itemFields ?? []) {
+            if (it.required && (item[it.path] === null || item[it.path] === '')) throw new MappingError(`${f.to}[${i}].${it.path} is required`);
+          }
+          return item;
+        }),
+      );
+      continue;
+    }
     try {
       set(f.to, applyTransform(f.transform, raw));
     } catch (error) {

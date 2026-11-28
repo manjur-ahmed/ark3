@@ -4,7 +4,7 @@ import { notFound } from '../common/http-error';
 import { loadConfig } from '../config';
 import { STATE_STORE } from '../core/core.module';
 import { Db } from '../db/db';
-import { OPERATIONS, inputJsonSchema, outputJsonSchema } from '../operations/registry';
+import { inputJsonSchema, loadCatalog, outputJsonSchema } from '../operations/registry';
 import type { StateStore } from '../state/state-store';
 import { CurrentSession, decodeCursor, encodeCursor, parse, SessionGuard } from './session';
 import type { Session } from './session';
@@ -27,9 +27,9 @@ export class ObservabilityController {
 
   /** Canonical contracts this build supports (for docs and the dashboard). */
   @Get('operations')
-  operations() {
+  async operations(@CurrentSession() s: Session) {
     return {
-      operations: OPERATIONS.map((o) => ({
+      operations: (await loadCatalog(this.db, s.workspaceId)).all().map((o) => ({
         slug: o.slug,
         version: o.version,
         title: o.title,

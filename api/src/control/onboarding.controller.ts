@@ -6,7 +6,7 @@ import { ApiError, badRequest, notFound } from '../common/http-error';
 import { connectorFor } from '../connectors/connectors';
 import { GatewayCore } from '../core/gateway-core';
 import { Db } from '../db/db';
-import { getOperation, OperationDefinition } from '../operations/registry';
+import { getOperation, loadCatalog, OperationCatalog, OperationDefinition } from '../operations/registry';
 import { MIN_CONFIDENCE, openAiConfig, PROMPT_VERSION, proposeWithOpenAi, SampleRequest, sampleHash } from './ai-mapper';
 import { testMapping } from './proposer';
 import { audit, CurrentSession, parse, SessionGuard } from './session';
@@ -17,6 +17,8 @@ const Normalise = z.object({
   consent: z.boolean().default(false),
   /** Alternative to the sample call: a response the customer pasted from the marketplace docs. */
   sampleResponse: z.unknown().optional(),
+  /** Restrict mapping to one function (e.g. an AI-designed custom operation). */
+  operation: z.string().max(120).optional(),
 });
 
 const PATH_TEMPLATE = /^\/[A-Za-z0-9._~\-/{}%]*$/;
@@ -28,6 +30,14 @@ function safePathTemplate(original: string, template: string): boolean {
   const b = template.split('/');
   if (a.length !== b.length) return false;
   return b.every((seg, i) => seg === a[i] || /^\{[A-Za-z0-9_]{1,64}\}$/.test(seg));
+}
+
+/** All catalog operations, or just the requested one. */
+function targetOps(catalog: OperationCatalog, slug?: string): OperationDefinition[] {
+  if (!slug) return catalog.all();
+  const op = catalog.latest(slug);
+  if (!op) throw badRequest('Unknown function');
+  return [op];
 }
 
 @Controller('control')
@@ -113,7 +123,14 @@ export class OnboardingController {
     if (ai) {
       let proposal;
       try {
-        proposal = await proposeWithOpenAi(ai, { method: src.method, path: src.path }, src.sample_request, sample);
+        proposal = await proposeWithOpenAi(
+          ai,
+          { method: src.method, path: src.path },
+          src.sample_request,
+          sample,
+          fetch,
+          targetOps(await loadCatalog(this.db, s.workspaceId), input.operation),
+        );
       } catch (error) {
         throw new ApiError(502, 'ai_unavailable', (error as Error).message, true);
       }
