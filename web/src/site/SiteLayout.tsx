@@ -1,5 +1,5 @@
-import { ChevronDown, Menu, X } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { Menu, X } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { DASHBOARD_ENABLED } from '../lib/api'
 import { useSession } from '../lib/session'
@@ -17,59 +17,28 @@ export function Logo() {
   )
 }
 
-// The footer lists every page; the header shows Home, Features and a
-// Resources menu, with Docs as a button beside sign-in.
-const FOOTER_LINKS = [
-  { to: '/docs', label: 'Docs' },
-  { to: '/pricing', label: 'Pricing' },
-  { to: '/security', label: 'Security' },
-  { to: '/status', label: 'Status' },
-]
-
-const RESOURCES = [
-  { to: '/pricing', label: 'Pricing', note: 'Plans for gateway usage' },
-  { to: '/security', label: 'Security', note: 'How we keep your keys safe' },
-  { to: '/status', label: 'Status', note: 'Service status and known limits' },
+// Header: Home, Features, Resources (blog), plus Docs and sign-in buttons.
+// Footer: every page, grouped.
+const FOOTER_GROUPS = [
+  {
+    title: 'Product',
+    links: [
+      { to: '/#features', label: 'Features' },
+      { to: '/pricing', label: 'Pricing' },
+      { to: '/docs', label: 'Docs' },
+    ],
+  },
+  {
+    title: 'Company',
+    links: [
+      { to: '/resources', label: 'Resources' },
+      { to: '/security', label: 'Security' },
+      { to: '/status', label: 'Status' },
+    ],
+  },
 ]
 
 const navLinkClass = (active: boolean) => `rounded-md px-3 py-2 text-sm ${active ? 'text-ink' : 'text-ink-2 hover:text-ink'}`
-
-function ResourcesMenu() {
-  const [open, setOpen] = useState(false)
-  const ref = useRef<HTMLDivElement>(null)
-  const location = useLocation()
-  useEffect(() => setOpen(false), [location.pathname])
-  useEffect(() => {
-    const close = (e: MouseEvent) => ref.current && !ref.current.contains(e.target as Node) && setOpen(false)
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
-    document.addEventListener('mousedown', close)
-    document.addEventListener('keydown', esc)
-    return () => {
-      document.removeEventListener('mousedown', close)
-      document.removeEventListener('keydown', esc)
-    }
-  }, [])
-  const active = RESOURCES.some((r) => location.pathname.startsWith(r.to))
-  return (
-    <div className="relative" ref={ref} onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
-      <button onClick={() => setOpen(!open)} aria-expanded={open} aria-haspopup="menu" className={`flex items-center gap-1 ${navLinkClass(active)}`}>
-        Resources <ChevronDown className={`size-3.5 transition ${open ? 'rotate-180' : ''}`} aria-hidden />
-      </button>
-      {open && (
-        <div className="absolute top-full left-1/2 z-40 w-64 -translate-x-1/2 pt-2">
-          <div role="menu" className="rounded-xl border border-line bg-surface p-1.5 shadow-2xl shadow-black/50">
-            {RESOURCES.map((r) => (
-              <Link key={r.to} role="menuitem" to={r.to} className="block rounded-lg px-3 py-2 hover:bg-surface-2">
-                <span className="block text-sm font-medium">{r.label}</span>
-                <span className="block text-xs text-ink-3">{r.note}</span>
-              </Link>
-            ))}
-          </div>
-        </div>
-      )}
-    </div>
-  )
-}
 
 export function SiteLayout() {
   const { me } = useSession()
@@ -115,7 +84,9 @@ export function SiteLayout() {
             <Link to="/#features" className={navLinkClass(onHome && location.hash === '#features')}>
               Features
             </Link>
-            <ResourcesMenu />
+            <NavLink to="/resources" className={({ isActive }) => navLinkClass(isActive)}>
+              Resources
+            </NavLink>
           </nav>
           <div className="hidden items-center justify-end gap-2 md:flex">
             {docsButton}
@@ -133,12 +104,9 @@ export function SiteLayout() {
             <Link to="/#features" onClick={() => setOpen(false)} className="block rounded-md px-2 py-2 text-sm text-ink-2">
               Features
             </Link>
-            <p className="px-2 pt-2 text-xs tracking-wide text-ink-3 uppercase">Resources</p>
-            {RESOURCES.map((r) => (
-              <Link key={r.to} to={r.to} className="block rounded-md px-2 py-2 pl-4 text-sm text-ink-2">
-                {r.label}
-              </Link>
-            ))}
+            <Link to="/resources" className="block rounded-md px-2 py-2 text-sm text-ink-2">
+              Resources
+            </Link>
             <div className="mt-3 flex gap-2">
               {docsButton}
               {cta}
@@ -158,15 +126,21 @@ export function SiteLayout() {
               resell API access.
             </p>
           </div>
-          <div className="flex flex-wrap gap-x-6 gap-y-2">
-            {FOOTER_LINKS.map((n) => (
-              <Link key={n.to} to={n.to} className="hover:text-ink">
-                {n.label}
-              </Link>
+          <div className="flex flex-wrap gap-x-16 gap-y-8">
+            {FOOTER_GROUPS.map((g) => (
+              <div key={g.title}>
+                <p className="text-xs font-medium tracking-wide text-ink-3 uppercase">{g.title}</p>
+                <ul className="mt-3 space-y-2">
+                  {g.links.map((l) => (
+                    <li key={l.to}>
+                      <Link to={l.to} className="hover:text-ink">
+                        {l.label}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </div>
             ))}
-            <Link to="/signin" className="hover:text-ink">
-              Sign in
-            </Link>
           </div>
           <p className="text-xs text-ink-3 sm:col-span-2">© {new Date().getFullYear()} ark3. Not affiliated with any API marketplace or data provider.</p>
         </div>

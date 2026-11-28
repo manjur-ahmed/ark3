@@ -308,12 +308,29 @@ function Features() {
   const [paused, setPaused] = useState(false)
   const reduceMotion = useRef(typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches)
   const go = useCallback((i: number) => setIndex((i + FEATURES.length) % FEATURES.length), [])
+  const [inView, setInView] = useState(false)
+
+  // Only auto-advance while the slide is actually on screen; leaving it
+  // resets to the first feature so every visit starts at the beginning.
+  useEffect(() => {
+    const el = document.getElementById('features')
+    if (!el) return
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        setInView(entry.isIntersecting)
+        if (!entry.isIntersecting) setIndex(0)
+      },
+      { threshold: 0.5 },
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
 
   useEffect(() => {
-    if (paused || reduceMotion.current) return
+    if (!inView || paused || reduceMotion.current) return
     const t = setTimeout(() => go(index + 1), AUTO_MS)
     return () => clearTimeout(t)
-  }, [index, paused, go])
+  }, [index, paused, inView, go])
 
   const f = FEATURES[index]
   return (

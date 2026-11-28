@@ -13,6 +13,7 @@ import './index.css'
 import { SessionProvider } from './lib/session'
 import { Landing } from './site/Landing'
 import { Docs, NotFound, Pricing, Security, Status } from './site/Pages'
+import { ResourcePost, Resources } from './site/Resources'
 import { SignIn } from './site/SignIn'
 import { SiteLayout } from './site/SiteLayout'
 
@@ -29,6 +30,8 @@ createRoot(document.getElementById('root')!).render(
             <Route path="docs" element={<Docs />} />
             <Route path="security" element={<Security />} />
             <Route path="status" element={<Status />} />
+            <Route path="resources" element={<Resources />} />
+            <Route path="resources/:slug" element={<ResourcePost />} />
             <Route path="*" element={<NotFound />} />
           </Route>
           <Route path="app" element={<AppLayout />}>
