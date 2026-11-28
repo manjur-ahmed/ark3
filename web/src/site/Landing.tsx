@@ -66,6 +66,87 @@ function Slide({ id, children, className = '' }: { id: string; children: ReactNo
 /* 1. Hero                                                              */
 /* ------------------------------------------------------------------ */
 
+/** Hero illustration: one stable endpoint, routed to the best API across marketplaces. */
+function RouterDiagram() {
+  const markets = [
+    {
+      name: 'RapidAPI',
+      soon: false,
+      apis: [
+        { name: 'API A', score: '0.81', best: false },
+        { name: 'API B', score: '0.94', best: true },
+      ],
+    },
+    { name: 'Datalayer', soon: true, apis: [{ name: 'API C', score: '0.77', best: false }] },
+    { name: 'Zyla', soon: true, apis: [{ name: 'API D', score: '0.72', best: false }] },
+  ]
+  return (
+    <figure
+      className="relative mx-auto w-full max-w-md lg:max-w-none"
+      aria-label="Illustration: your app calls one stable ark3 endpoint, which routes to the best-scoring API across RapidAPI, Datalayer and Zyla"
+    >
+      {/* Your app → stable endpoint */}
+      <WindowChrome title="your-app">
+        <div className="flex items-center gap-2 px-4 py-3 font-mono text-[11px] sm:text-xs">
+          <span className="rounded bg-accent/15 px-1.5 py-0.5 font-semibold text-accent">POST</span>
+          <span className="truncate text-ink-2">api.ark3.io/usr_123/instagram-apis/get_post</span>
+        </div>
+      </WindowChrome>
+
+      {/* ark3 router */}
+      <div className="flex justify-center">
+        <span className="h-6 w-px bg-accent/60" aria-hidden />
+      </div>
+      <div className="mx-auto flex w-fit items-center gap-2.5 rounded-full border border-accent/40 bg-accent/10 px-4 py-2 text-sm shadow-lg shadow-accent/20">
+        <Waypoints className="size-4 text-accent" aria-hidden />
+        <span className="font-medium">ark3 picks the best API right now</span>
+      </div>
+
+      {/* Branches to each marketplace */}
+      <div className="relative mt-0 grid grid-cols-3 gap-2 sm:gap-3" aria-hidden>
+        <span className="absolute top-0 left-1/2 h-4 w-px -translate-x-1/2 bg-accent/60" />
+        <span className="absolute top-4 right-[16.66%] left-[16.66%] h-px bg-line" />
+        <span className="absolute top-4 left-[16.66%] h-px w-[33.33%] bg-accent/60" />
+        {markets.map((m, i) => (
+          <div key={m.name} className="flex justify-center pt-4">
+            <span className={`h-5 w-px ${i === 0 ? 'bg-accent/60' : 'bg-line'}`} />
+          </div>
+        ))}
+      </div>
+      <div className="grid grid-cols-3 gap-2 sm:gap-3">
+        {markets.map((m) => (
+          <div key={m.name} className={`rounded-xl border p-2.5 sm:p-3 ${m.apis.some((a) => a.best) ? 'border-accent/40 bg-[#0b1322]' : 'border-line bg-[#0b1322]/70'}`}>
+            <div className="flex flex-wrap items-center justify-between gap-1">
+              <p className="text-xs font-semibold sm:text-sm">{m.name}</p>
+              {m.soon && <span className="text-[9px] tracking-wide text-ink-3 uppercase">soon</span>}
+            </div>
+            <ul className="mt-2 space-y-1.5">
+              {m.apis.map((a) => (
+                <li
+                  key={a.name}
+                  className={`flex items-center justify-between gap-1 rounded-md px-2 py-1.5 text-[10px] sm:text-[11px] ${a.best ? 'bg-accent text-accent-ink' : 'bg-white/[0.03] text-ink-2'}`}
+                >
+                  <span className="truncate">{a.name}</span>
+                  <span className="font-mono tabular-nums">
+                    {a.best && <span className="hidden sm:inline">✓ </span>}
+                    {a.score}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+
+      {/* Response */}
+      <div className="mt-4 rounded-xl border border-line bg-black/30 px-4 py-3 font-mono text-[10.5px] leading-relaxed text-ink-2 sm:text-[11px]">
+        <span className="text-good">200</span> {'{'} "data": {'{'} "shortcode": "example123", "like_count": 42 {'}'}, "meta": {'{'} "provider": "api_b" {'}'} {'}'}
+      </div>
+      <figcaption className="mt-3 text-center text-xs text-ink-3 lg:text-left">Illustration, not live data. Scores combine valid responses, speed and cost.</figcaption>
+    </figure>
+  )
+}
+
 function Hero() {
   return (
     <Slide id="hero" className="overflow-hidden">
@@ -83,7 +164,7 @@ function Hero() {
             OpenRouter for <span className="text-accent">API marketplaces</span>
           </h1>
           <p className="mx-auto mt-5 max-w-xl text-base text-ink-2 lg:mx-0">
-            Create a stable endpoint to the best API service available on RapidAPI, Datalayer and Zyla
+            Create a stable endpoint and connect to the best API services available on RapidAPI, Datalayer and Zyla
           </p>
           <div className="mt-8 flex flex-wrap justify-center gap-3 lg:justify-start">
             <Link to={primaryHref} className="inline-flex items-center gap-2 rounded-full bg-accent px-5 py-2.5 text-sm font-medium text-accent-ink hover:brightness-110">
@@ -95,35 +176,7 @@ function Hero() {
           </div>
         </div>
 
-        <figure className="relative mx-auto w-full max-w-md lg:max-w-none" aria-label="Illustration: a request that fell back from Provider A to Provider B">
-          <WindowChrome title="POST /usr_123/instagram-apis/get_post">
-            <div className="space-y-3 p-4 text-sm">
-              <div className="flex items-start gap-3 rounded-lg border border-white/5 bg-white/[0.02] p-3">
-                <XCircle className="mt-0.5 size-4 shrink-0 text-bad" aria-hidden />
-                <div className="min-w-0">
-                  <p className="font-medium">Provider A · HTTP 200</p>
-                  <p className="text-xs text-ink-3">like_count was "lots": rejected by the contract</p>
-                </div>
-                <span className="ml-auto font-mono text-[11px] text-ink-3">412 ms</span>
-              </div>
-              <div className="flex items-start gap-3 rounded-lg border border-accent/30 bg-accent/[0.06] p-3">
-                <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-good" aria-hidden />
-                <div className="min-w-0">
-                  <p className="font-medium">Provider B · valid</p>
-                  <p className="text-xs text-ink-3">identity matched, returned to your app</p>
-                </div>
-                <span className="ml-auto font-mono text-[11px] text-ink-3">212 ms</span>
-              </div>
-              <pre className="overflow-x-auto rounded-lg bg-black/30 p-3 font-mono text-[11px] leading-relaxed text-ink-2">
-                {`{
-  "data": { "shortcode": "example123", "like_count": 42, "comment_count": null },
-  "meta": { "provider": "provider_b", "attempts": 2 }
-}`}
-              </pre>
-            </div>
-          </WindowChrome>
-          <figcaption className="mt-3 text-center text-xs text-ink-3 lg:text-left">Illustration, not live data.</figcaption>
-        </figure>
+        <RouterDiagram />
       </div>
     </Slide>
   )
