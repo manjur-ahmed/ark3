@@ -31,7 +31,7 @@ const SLIDES = [
 
 function WindowChrome({ title, children, className = '' }: { title?: string; children: ReactNode; className?: string }) {
   return (
-    <div className={`overflow-hidden rounded-xl border border-white/10 bg-[#0b1322]/95 shadow-2xl shadow-black/50 ${className}`}>
+    <div className={`overflow-hidden rounded-xl border border-white/10 bg-surface/95 shadow-2xl shadow-black/50 ${className}`}>
       <div className="flex items-center gap-2 border-b border-white/5 px-3 py-2">
         <span className="size-2 rounded-full bg-[#ff6b6b]/80" />
         <span className="size-2 rounded-full bg-[#f5b84a]/80" />
@@ -86,7 +86,7 @@ function RouterDiagram() {
       aria-label="Illustration: your app calls one stable ark3 endpoint, which routes to the best-scoring API across RapidAPI, APILayer and Zyla"
     >
       {/* Your app → stable endpoint (plain card, no window chrome) */}
-      <div className="rounded-xl border border-line bg-[#0b1322]">
+      <div className="rounded-xl border border-line bg-surface">
         <p className="px-4 pt-3 text-[11px] text-ink-3">Your app calls one stable endpoint</p>
         <div className="flex items-center gap-2 px-4 pt-1.5 pb-3 font-mono text-[11px] sm:text-xs">
           <span className="rounded bg-accent/15 px-1.5 py-0.5 font-semibold text-accent">POST</span>
@@ -116,7 +116,7 @@ function RouterDiagram() {
       </div>
       <div className="grid grid-cols-3 gap-2 sm:gap-3">
         {markets.map((m) => (
-          <div key={m.name} className={`rounded-xl border p-2.5 sm:p-3 ${m.apis.some((a) => a.best) ? 'border-accent/40 bg-[#0b1322]' : 'border-line bg-[#0b1322]/70'}`}>
+          <div key={m.name} className={`rounded-xl border p-2.5 sm:p-3 ${m.apis.some((a) => a.best) ? 'border-accent/40 bg-surface' : 'border-line bg-surface/70'}`}>
             <div className="flex flex-wrap items-center justify-between gap-1">
               <p className="text-xs font-semibold sm:text-sm">{m.name}</p>
               {m.soon && <span className="text-[9px] tracking-wide text-ink-3 uppercase">soon</span>}
@@ -153,7 +153,7 @@ function Hero() {
     <Slide id="hero" className="overflow-hidden">
       <div className="specks pointer-events-none absolute inset-0 opacity-60" aria-hidden />
       <div
-        className="pointer-events-none absolute inset-x-0 bottom-0 h-2/3 bg-[radial-gradient(60%_70%_at_50%_100%,rgb(29_95_214/0.45),transparent_70%)]"
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-2/3 bg-[radial-gradient(60%_70%_at_50%_100%,rgb(255_95_46/0.22),transparent_70%)]"
         aria-hidden
       />
       <div className="relative mx-auto grid w-full max-w-6xl items-center gap-12 lg:grid-cols-[1.05fr_1fr]">
@@ -441,7 +441,7 @@ function About() {
 function Cta() {
   return (
     <Slide id="start">
-      <div className="relative mx-auto w-full max-w-6xl overflow-hidden rounded-[2rem] border border-line bg-[radial-gradient(90%_120%_at_50%_120%,#2a6ff0_0%,#123a8a_35%,#0b1630_70%,#080d1a_100%)] px-6 py-20 text-center sm:px-12 sm:py-28">
+      <div className="relative mx-auto w-full max-w-6xl overflow-hidden rounded-[2rem] border border-line bg-[radial-gradient(90%_120%_at_50%_120%,#ff5f2e_0%,#9c2f14_32%,#2a1610_66%,#121213_100%)] px-6 py-20 text-center sm:px-12 sm:py-28">
         <div className="specks pointer-events-none absolute inset-0 opacity-70" aria-hidden />
         <div className="relative">
           <div className="mx-auto mb-8 flex w-fit items-center gap-1.5 rounded-2xl border border-white/10 bg-black/30 p-1.5" aria-hidden>
@@ -454,7 +454,7 @@ function Cta() {
           <h2 className="font-display mx-auto max-w-3xl text-3xl leading-[1.08] text-balance sm:text-5xl">One router to rule them all</h2>
           <p className="mx-auto mt-4 max-w-xl text-base text-ink-2">Starting from $10/month. Cancel anytime.</p>
           <div className="mt-10 flex flex-wrap justify-center gap-3">
-            <Link to={primaryHref} className="inline-flex items-center gap-2 rounded-full bg-white px-6 py-3 text-sm font-semibold text-[#06101d] hover:bg-white/90">
+            <Link to={primaryHref} className="inline-flex items-center gap-2 rounded-full bg-white px-6 py-3 text-sm font-semibold text-[#160803] hover:bg-white/90">
               {primaryLabel} <ArrowRight className="size-4" aria-hidden />
             </Link>
             <Link to="/docs" className="inline-flex items-center rounded-full border border-white/20 bg-white/5 px-6 py-3 text-sm font-medium hover:bg-white/10">

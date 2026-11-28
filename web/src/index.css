@@ -31,13 +31,13 @@
   --ink: #0b0b0b;
   --ink-2: #52514e;
   --ink-3: #75746f;
-  --accent: #1c5cab;
+  --accent: #d9481c;
   --accent-ink: #ffffff;
-  --accent-soft: #e6effb;
+  --accent-soft: #fdebe4;
   --good: #0a7d0a;
   --warn: #a86b00;
   --bad: #c8332f;
-  --series-1: #2a78d6;
+  --series-1: #d9481c;
   color-scheme: light;
 }
 
@@ -50,13 +50,13 @@
     --ink: #f0efec;
     --ink-2: #c3c2b7;
     --ink-3: #9a998f;
-    --accent: #5aa2ff;
-    --accent-ink: #06101d;
-    --accent-soft: #14233a;
+    --accent: #ff5f2e;
+    --accent-ink: #160803;
+    --accent-soft: #2a160f;
     --good: #3cc23c;
     --warn: #fab219;
     --bad: #ef6b6a;
-    --series-1: #3987e5;
+    --series-1: #ff5f2e;
     color-scheme: dark;
   }
 }
@@ -64,20 +64,20 @@
 /* ark3 is always dark navy + blue (site and dashboard), whatever the OS
    theme. Remove the class from a layout to fall back to the system theme. */
 .theme-brand {
-  --bg: #060912;
-  --surface: #0c1220;
-  --surface-2: #121a2c;
-  --line: #1e2a42;
-  --ink: #eef2fa;
-  --ink-2: #b4bfd6;
-  --ink-3: #7d8aa6;
-  --accent: #4d94ff;
-  --accent-ink: #04101f;
-  --accent-soft: #10213f;
-  --good: #3ccf7a;
-  --warn: #f5b84a;
-  --bad: #ff6b6b;
-  --series-1: #4d94ff;
+  --bg: #0c0c0d;
+  --surface: #151517;
+  --surface-2: #1d1d20;
+  --line: #2b2b2f;
+  --ink: #f3f3f4;
+  --ink-2: #b9b9be;
+  --ink-3: #85858c;
+  --accent: #ff5f2e;
+  --accent-ink: #160803;
+  --accent-soft: #2a160f;
+  --good: #3fcf7c;
+  --warn: #f2b23e;
+  --bad: #f04a5a;
+  --series-1: #ff5f2e;
   color-scheme: dark;
   background: var(--bg);
   color: var(--ink);
@@ -90,11 +90,11 @@
 /* Faint blue specks behind hero sections. */
 .specks {
   background-image:
-    radial-gradient(circle at 12% 18%, rgb(77 148 255 / 0.55) 0 1.5px, transparent 2px),
-    radial-gradient(circle at 82% 26%, rgb(77 148 255 / 0.45) 0 1.5px, transparent 2px),
-    radial-gradient(circle at 68% 72%, rgb(77 148 255 / 0.35) 0 1.5px, transparent 2px),
-    radial-gradient(circle at 24% 80%, rgb(77 148 255 / 0.4) 0 1.5px, transparent 2px),
-    radial-gradient(circle at 92% 64%, rgb(77 148 255 / 0.3) 0 1.5px, transparent 2px);
+    radial-gradient(circle at 12% 18%, rgb(255 95 46 / 0.55) 0 1.5px, transparent 2px),
+    radial-gradient(circle at 82% 26%, rgb(255 95 46 / 0.45) 0 1.5px, transparent 2px),
+    radial-gradient(circle at 68% 72%, rgb(255 95 46 / 0.35) 0 1.5px, transparent 2px),
+    radial-gradient(circle at 24% 80%, rgb(255 95 46 / 0.4) 0 1.5px, transparent 2px),
+    radial-gradient(circle at 92% 64%, rgb(255 95 46 / 0.3) 0 1.5px, transparent 2px);
 }
 @keyframes pulse-dot {
   0%,
