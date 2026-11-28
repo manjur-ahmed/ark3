@@ -12,7 +12,16 @@ import { createHash } from 'node:crypto';
 import { AdapterMapping, TRANSFORMS } from '../adapters/mapping';
 import { OPERATIONS, OperationDefinition, latestOperation } from '../operations/registry';
 
-export const PROMPT_VERSION = 'normalise-v1';
+export const PROMPT_VERSION = 'normalise-v2';
+
+// Which transforms can produce each canonical type (mirrors validateMapping).
+const TRANSFORMS_FOR_TYPE: Record<string, string[]> = {
+  string: ['string', 'string_from_number'],
+  integer: ['int_strict', 'int_from_string'],
+  boolean: ['boolean'],
+  datetime: ['iso_datetime', 'unix_seconds', 'unix_millis'],
+  url: ['url_https'],
+};
 export const MIN_CONFIDENCE = 0.6;
 
 export interface SampleRequest {
@@ -105,7 +114,7 @@ Rules:
 - Choose the single canonical operation this endpoint serves, or "none" if it doesn't clearly match one.
 - requestParams: map every canonical input field to the upstream parameter that carries it (query, path, body or header).
 - responseFields: JSON Pointers into the SAMPLE RESPONSE only. Never invent a field that is not present in the sample. Omit canonical fields the sample doesn't contain (they will be null).
-- Pick the transform that matches the sample value exactly (e.g. "42" -> int_from_string, 42 -> int_strict, unix seconds -> unix_seconds).
+- Each output field lists its allowedTransforms. Use ONLY one of those, chosen to fit the sample value: e.g. a string field whose sample value is the number 1001 -> string_from_number; an integer field whose sample is "42" -> int_from_string, 42 -> int_strict; unix seconds -> unix_seconds.
 - sampleInput: the canonical input values that produced this sample, taken from the example request.
 - If the identifier appears inside the path, return pathTemplate with {name} in its place and map it with in: "path".
 - confidence below 0.6 if units, identity or semantics are ambiguous. Explain briefly in notes.`;
@@ -132,7 +141,13 @@ export async function proposeWithOpenAi(
   const contracts = OPERATIONS.map((o) => ({
     operation: o.slug,
     input: o.input.map((f) => ({ field: f.name, description: f.description, example: f.example })),
-    output: o.output.map((f) => ({ path: f.path, type: f.type, required: f.required, description: f.description })),
+    output: o.output.map((f) => ({
+      path: f.path,
+      type: f.type,
+      required: f.required,
+      description: f.description,
+      allowedTransforms: TRANSFORMS_FOR_TYPE[f.type],
+    })),
   }));
   const user = JSON.stringify({
     contracts,
