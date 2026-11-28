@@ -17,6 +17,8 @@ export interface DesignEndpoint {
   description: string;
   params: Array<{ name: string; in: string; required: boolean; example?: string }>;
   responseExample?: unknown;
+  /** The customer pasted this exact request URL, so it must be used if it fits a function. */
+  pickedByUser?: boolean;
 }
 
 export interface DesignedFunction {
@@ -122,7 +124,7 @@ Rules:
 - At most 5 functions. Prefer functions that 2 or more different APIs can serve (e.g. search items, get one item, get a seller). Skip reference lists (countries, colours, sizes, conditions, categories) unless nothing else exists.
 - Inputs: snake_case names, string values, minimal: one identifier or a search query, plus at most 3 common optional filters. Realistic example values taken from the docs.
 - Outputs: snake_case; only fields that the responseShape of at least two serving endpoints contains (or one, if only one serves it). Mark a field required only if every serving endpoint returns it. Types: "number" for prices/decimals, "integer" for counts, "datetime" for timestamps, "url" for https links, "list" for result arrays (element fields in itemFields, scalars only). Keep it to the 5-12 most useful fields.
-- endpointRefs: every endpoint, from any API, that can genuinely serve the function. Never list an endpoint whose purpose differs.
+- endpointRefs: every endpoint, from any API, that can genuinely serve the function. Never list an endpoint whose purpose differs. Endpoints with pickedByUser: true were chosen by the developer: include each one in the function it matches (by route, name and params), even though its responseShape is not documented.
 - domain: one lowercase word for the data source, e.g. "vinted". groupName: short and human, e.g. "Vinted APIs".`;
 
 export async function designFunctions(config: OpenAiConfig, endpoints: DesignEndpoint[], fetchImpl: typeof fetch = fetch): Promise<Design> {
@@ -136,6 +138,7 @@ export async function designFunctions(config: OpenAiConfig, endpoints: DesignEnd
       description: e.description.slice(0, 300),
       params: e.params.slice(0, 12),
       responseShape: e.responseExample === undefined ? 'not documented' : shapeOf(e.responseExample),
+      ...(e.pickedByUser ? { pickedByUser: true } : {}),
     })),
   });
   const controller = new AbortController();

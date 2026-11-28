@@ -11,7 +11,8 @@ import { MIN_CONFIDENCE, openAiConfig, PROMPT_VERSION, proposeWithOpenAi, sample
 import { DEFAULT_POLICY } from '../routing/policy';
 import { slugify } from './groups.controller';
 import { testMapping } from './proposer';
-import { fetchListing, ListingError, sampleRequestFor } from './rapidapi-listing';
+import { fetchListing, ListingError, parseLink, sampleRequestFor } from './rapidapi-listing';
+import type { ParsedLink } from './rapidapi-listing';
 import { audit, CurrentSession, parse, SessionGuard } from './session';
 import type { Session } from './session';
 
@@ -83,7 +84,12 @@ export class QuickstartController {
     const errors: Array<{ url: string; message: string }> = [];
     for (const url of [...new Set(input.urls)]) {
       try {
-        const listing = await fetchListing(url);
+        const link = parseLink(url);
+        if (link.kind === 'host') {
+          apis.push(await this.importRequestUrl(s, conn.id, link));
+          continue;
+        }
+        const listing = await fetchListing(link.url);
         const provider = await this.db.one(
           `insert into providers (workspace_id, supplier, failure_domain) values ($1,$2,$2)
            on conflict (workspace_id, supplier) do update set supplier = excluded.supplier returning id`,
@@ -96,7 +102,7 @@ export class QuickstartController {
           );
           const doc = { summary: e.name, description: e.description, params: e.params, responseExample: e.responseExample };
           if (exists) {
-            await this.db.many(`update endpoints set doc = $2, sample_request = $3, listing_url = $4 where id = $1`, [
+            await this.db.many(`update endpoints set doc = $2, sample_request = $3, listing_url = coalesce(listing_url, $4) where id = $1`, [
               exists.id,
               doc,
               sampleRequestFor(e),
@@ -122,8 +128,13 @@ export class QuickstartController {
             ],
           );
         }
+        // Report the link this API is stored under (the first form it was imported with).
+        const stored = await this.db.one(
+          `select listing_url from endpoints where connection_id = $1 and base_url = $2 and listing_url is not null and removed_at is null limit 1`,
+          [conn.id, `https://${listing.host}`],
+        );
         apis.push({
-          url: listing.url,
+          url: stored?.listing_url ?? listing.url,
           title: listing.title,
           host: listing.host,
           endpoints: listing.endpoints.length,
@@ -135,6 +146,65 @@ export class QuickstartController {
     }
     await audit(this.db, s, 'quickstart.imported', conn.id, { apis: apis.length, errors: errors.length });
     return { apis, errors };
+  }
+
+  /**
+   * A *.p.rapidapi.com request URL (e.g. copied from code or the playground):
+   * no listing page to read, but it is a working example request. It becomes
+   * one endpoint, mapped later from a single consented test request.
+   */
+  private async importRequestUrl(s: Session, connectionId: string, link: Extract<ParsedLink, { kind: 'host' }>) {
+    const label = link.host.replace(/\.p\.rapidapi\.com$/, '');
+    // Same host as an API imported from its listing? Then it's the same provider.
+    const known = await this.db.one(`select provider_id from endpoints where workspace_id = $1 and base_url = $2 and removed_at is null limit 1`, [
+      s.workspaceId,
+      link.url,
+    ]);
+    const providerId =
+      known?.provider_id ??
+      (
+        await this.db.one(
+          `insert into providers (workspace_id, supplier, failure_domain) values ($1,$2,$2)
+           on conflict (workspace_id, supplier) do update set supplier = excluded.supplier returning id`,
+          [s.workspaceId, label],
+        )
+      )?.id;
+    const exists = await this.db.one(
+      `select id from endpoints where connection_id = $1 and base_url = $2 and path = $3 and method = 'GET' and removed_at is null`,
+      [connectionId, link.url, link.path],
+    );
+    const doc = {
+      summary: `GET ${link.path}`,
+      description: 'Added from a request URL; this API has no published docs on ark3.',
+      params: Object.entries(link.query).map(([name, example]) => ({ name, in: 'query', required: true, description: '', example })),
+    };
+    const sample = { query: link.query, pathParams: {} };
+    if (exists) {
+      await this.db.many(`update endpoints set sample_request = $2, doc = coalesce(doc, $3), listing_url = coalesce(listing_url, $4) where id = $1`, [
+        exists.id,
+        sample,
+        doc,
+        link.url,
+      ]);
+    } else {
+      await this.db.many(
+        `insert into endpoints (workspace_id, connection_id, provider_id, name, method, base_url, path, static_headers, sample_request, doc, listing_url)
+         values ($1,$2,$3,$4,'GET',$5,$6,$7,$8,$9,$10)`,
+        [
+          s.workspaceId,
+          connectionId,
+          providerId,
+          `${label} · GET ${link.path}`.slice(0, 120),
+          link.url,
+          link.path,
+          { 'X-RapidAPI-Host': link.host },
+          sample,
+          doc,
+          link.url,
+        ],
+      );
+    }
+    return { url: link.url, title: label, host: link.host, endpoints: 1, withExamples: 0 };
   }
 
   @Post('design')
@@ -165,6 +235,7 @@ export class QuickstartController {
         description: r.doc?.description ?? '',
         params: (r.doc?.params ?? []).map((p: any) => ({ name: p.name, in: p.in, required: p.required, example: p.example })),
         responseExample: r.doc?.responseExample,
+        pickedByUser: typeof r.listing_url === 'string' && r.listing_url.endsWith('.p.rapidapi.com'),
       };
     });
 

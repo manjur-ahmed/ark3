@@ -5,7 +5,10 @@
 // Whether automated reads of listing pages are permitted is an open terms
 // question (TODO.md); keep usage to explicit, customer-initiated imports.
 
-const LISTING = /^https:\/\/rapidapi\.com\/([A-Za-z0-9_.-]{1,80})\/api\/([A-Za-z0-9_.-]{1,120})\/?(?:[?#].*)?$/;
+// rapidapi.com/<owner>/api/<slug or display name>[/anything][?…]
+const LISTING = /^https?:\/\/(?:www\.)?rapidapi\.com\/([A-Za-z0-9_.-]{1,80})\/api\/([^/?#]{1,200})(?:[/?#].*)?$/;
+// <host>.p.rapidapi.com/<path>?<query>: a request URL for an API's gateway host
+const HOST_URL = /^https:\/\/([a-z0-9-]{1,100})\.p\.rapidapi\.com(\/[^?#]*)?(?:\?([^#]*))?(?:#.*)?$/i;
 const MAX_PAGE_BYTES = 6_000_000;
 
 export interface ListingParam {
@@ -39,8 +42,55 @@ export class ListingError extends Error {}
 
 export function parseListingUrl(raw: string): { owner: string; slug: string; url: string } {
   const m = LISTING.exec(raw.trim());
-  if (!m) throw new ListingError(`"${raw}" isn't a RapidAPI listing link (expected https://rapidapi.com/<provider>/api/<name>)`);
-  return { owner: m[1], slug: m[2], url: `https://rapidapi.com/${m[1]}/api/${m[2]}` };
+  if (!m)
+    throw new ListingError(
+      `"${raw}" isn't a RapidAPI link (expected https://rapidapi.com/<provider>/api/<name> or https://<api>.p.rapidapi.com/...)`,
+    );
+  let name: string;
+  try {
+    name = decodeURIComponent(m[2].replace(/\+/g, ' ')).trim();
+  } catch {
+    throw new ListingError(`"${raw}" has an invalid API name`);
+  }
+  if (!name || name.length > 120 || name.split('').some((ch) => ch.charCodeAt(0) < 32)) throw new ListingError(`"${raw}" has an invalid API name`);
+  return { owner: m[1], slug: name, url: `https://rapidapi.com/${m[1]}/api/${encodeURIComponent(name)}` };
+}
+
+export type ParsedLink =
+  | { kind: 'listing'; owner: string; slug: string; url: string }
+  | { kind: 'host'; host: string; path: string; query: Record<string, string>; url: string };
+
+/** A listing link (slug or display-name form) or a *.p.rapidapi.com request URL. */
+export function parseLink(raw: string): ParsedLink {
+  const text = raw.trim();
+  const h = HOST_URL.exec(text);
+  if (h) {
+    const host = `${h[1].toLowerCase()}.p.rapidapi.com`;
+    let path: string;
+    try {
+      path = decodeURIComponent(h[2] || '/');
+    } catch {
+      throw new ListingError(`"${raw}" has an invalid path`);
+    }
+    if (!/^\/[A-Za-z0-9._~\-/%]{0,300}$/.test(path)) throw new ListingError(`"${raw}" has an unsupported path`);
+    const query = Object.fromEntries(
+      [...new URLSearchParams(h[3] ?? '')]
+        .filter(([k]) => /^[A-Za-z0-9_.-]{1,64}$/.test(k))
+        .slice(0, 20)
+        .map(([k, v]) => [k, v.slice(0, 300)]),
+    );
+    return { kind: 'host', host, path, query, url: `https://${host}` };
+  }
+  return { kind: 'listing', ...parseListingUrl(text) };
+}
+
+/** The API's real slug, when the page was reached by its display name. */
+function canonicalSlug(flight: string, owner: string): string | null {
+  const marker = `"getApiBySlug","${owner}","`;
+  const i = flight.indexOf(marker);
+  if (i < 0) return null;
+  const m = /^([A-Za-z0-9_.-]{1,120})"/.exec(flight.slice(i + marker.length, i + marker.length + 130));
+  return m ? m[1] : null;
 }
 
 /** Concatenate the Next.js flight payload chunks embedded in the page. */
@@ -193,7 +243,10 @@ export function parseListingHtml(html: string, ref: { owner: string; slug: strin
     });
   }
   if (!endpoints.length) throw new ListingError('No REST endpoints found on this listing');
-  return { url: ref.url, owner: ref.owner, slug: ref.slug, title: trim(spec?.info?.title || ref.slug, 120), host, endpoints };
+  // Display-name links resolve to the same page; keep the canonical slug link so an API is never imported twice.
+  const slug = canonicalSlug(flight, ref.owner) ?? (/^[A-Za-z0-9_.-]+$/.test(ref.slug) ? ref.slug : null);
+  const url = slug ? `https://rapidapi.com/${ref.owner}/api/${slug}` : ref.url;
+  return { url, owner: ref.owner, slug: slug ?? ref.slug, title: trim(spec?.info?.title || slug || ref.slug, 120), host, endpoints };
 }
 
 export async function fetchListing(rawUrl: string, fetchImpl: typeof fetch = fetch): Promise<Listing> {
