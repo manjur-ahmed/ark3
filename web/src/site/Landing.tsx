@@ -12,7 +12,7 @@ import {
   XCircle,
 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { DASHBOARD_ENABLED } from '../lib/api'
 
 const primaryHref = DASHBOARD_ENABLED ? '/signup' : '/signin'
@@ -478,6 +478,14 @@ function SlideDots() {
 }
 
 export function Landing() {
+  // Nav links like /#features: scroll to that slide on arrival or hash change.
+  const { hash } = useLocation()
+  useEffect(() => {
+    if (!hash) return
+    const el = document.getElementById(hash.slice(1))
+    if (el) requestAnimationFrame(() => el.scrollIntoView({ behavior: 'smooth' }))
+  }, [hash])
+
   // Slide feel: snap each section into place (only on this page).
   useEffect(() => {
     // Hard snapping on large screens; on phones the slides are taller than the
