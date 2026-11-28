@@ -1,8 +1,8 @@
-import { ArrowLeft, ArrowRight, Check, CheckCircle2, Loader2, Plus, Sparkles, XCircle } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, CheckCircle2, Loader2, Sparkles, XCircle } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom'
-import { Badge, Button, Code, CopyButton, ErrorText, Field, Input, Select, Textarea } from '../components/ui'
-import { api, DASHBOARD_ENABLED, type Connection, type GroupDetail, type GroupSummary, type Platform, type ProposalResult } from '../lib/api'
+import { Badge, Button, Code, CopyButton, ErrorText, Field, Input, Textarea } from '../components/ui'
+import { api, DASHBOARD_ENABLED, type Connection, type GroupDetail, type ProposalResult } from '../lib/api'
 import { useAction, useApi } from '../lib/hooks'
 import { useSession } from '../lib/session'
 
@@ -11,33 +11,23 @@ import { useSession } from '../lib/session'
 
 const STEPS = [
   { id: 'register', label: 'Register' },
-  { id: 'connect', label: 'Connect platforms' },
-  { id: 'workspace', label: 'Your account' },
-  { id: 'group', label: 'Create group' },
-  { id: 'normalise', label: 'Normalise' },
+  { id: 'apis', label: 'Add your APIs' },
+  { id: 'group', label: 'Create API Group' },
+  { id: 'functions', label: 'Functions' },
   { id: 'key', label: 'API key' },
   { id: 'test', label: 'Test & publish' },
 ] as const
 type StepId = (typeof STEPS)[number]['id']
 
-interface NormaliseResult {
-  operation: { slug: string; version: string; title: string; functionSlug: string } | null
-  valid: boolean
-  tests: Array<{ name: string; passed: boolean; detail?: string }>
-  sampleInput?: Record<string, string>
-  confidence?: number
-  notes?: string
-  provenance?: { kind: string; model?: string; sampleSource?: string }
-}
-
 export function Onboarding() {
   const { me, loading } = useSession()
   const [params, setParams] = useSearchParams()
-  const step = (params.get('step') as StepId) || 'connect'
+  const raw = params.get('step')
+  const step = (raw === 'connect' || raw === 'workspace' || !raw ? 'apis' : raw === 'normalise' ? 'functions' : raw) as StepId
   const groupId = params.get('group')
   const go = (s: StepId, extra: Record<string, string> = {}) => {
     const next: Record<string, string> = { step: s, ...extra }
-    if (groupId && !('group' in extra) && s !== 'connect' && s !== 'workspace' && s !== 'group') next.group = groupId
+    if (groupId && !('group' in extra) && s !== 'apis' && s !== 'group') next.group = groupId
     setParams(next)
     window.scrollTo(0, 0)
   }
@@ -77,13 +67,12 @@ export function Onboarding() {
           ))}
         </ol>
         <div className="mt-8">
-          {step === 'connect' && <ConnectStep onNext={() => go('workspace')} />}
-          {step === 'workspace' && <WorkspaceStep onCreate={() => go('group')} onBack={() => go('connect')} />}
-          {step === 'group' && <GroupStep onBack={() => go('workspace')} onCreated={(id) => go('normalise', { group: id })} />}
-          {step === 'normalise' && groupId && <NormaliseStep groupId={groupId} onNext={() => go('key')} />}
+          {step === 'apis' && <ApisStep onNext={() => go('group')} />}
+          {step === 'group' && <GroupStep onBack={() => go('apis')} onCreated={(id) => go('functions', { group: id })} />}
+          {step === 'functions' && groupId && <FunctionsStep groupId={groupId} onNext={() => go('key')} />}
           {step === 'key' && groupId && <KeyStep groupId={groupId} onNext={() => go('test')} />}
           {step === 'test' && groupId && <TestStep groupId={groupId} />}
-          {['normalise', 'key', 'test'].includes(step) && !groupId && <ErrorText>Choose or create a group first.</ErrorText>}
+          {['functions', 'key', 'test'].includes(step) && !groupId && <ErrorText>Choose or create a group first.</ErrorText>}
         </div>
       </div>
     </div>
@@ -104,133 +93,89 @@ function Panel({ children, className = '' }: { children: ReactNode; className?: 
 }
 
 /* ---------------------------------------------------------------- */
-/* Step 2: connect API platform keys                                  */
+/* Step 2: add your APIs (RapidAPI key + listing links)               */
 /* ---------------------------------------------------------------- */
 
-function ConnectStep({ onNext }: { onNext: () => void }) {
-  const platforms = useApi<{ platforms: Platform[] }>('/control/platforms')
-  const conns = useApi<{ connections: Connection[] }>('/control/connections')
-  const list = (platforms.data?.platforms ?? []).filter((p) => p.marketplace !== 'mock' || p.available)
-  const connected = conns.data?.connections ?? []
-  return (
-    <>
-      <StepHeader title="Connect your API platforms">
-        Add the keys for the marketplace accounts you already pay for. ark3 calls APIs with your key, on your plan. Keys are encrypted at rest and
-        only ever shown masked.
-      </StepHeader>
-      <div className="grid gap-4 md:grid-cols-2">
-        {list.map((p) => (
-          <PlatformConnect key={p.marketplace} platform={p} connections={connected.filter((c) => c.marketplace === p.marketplace)} onConnected={conns.reload} />
-        ))}
-      </div>
-      <div className="mt-8 flex items-center gap-3">
-        <Button variant="primary" disabled={connected.length === 0} onClick={onNext}>
-          Continue <ArrowRight className="size-4" aria-hidden />
-        </Button>
-        {connected.length === 0 && <span className="text-sm text-ink-3">Connect at least one platform to continue.</span>}
-      </div>
-    </>
-  )
+interface ImportResult {
+  apis: Array<{ url: string; title: string; host: string; endpoints: number; withExamples: number }>
+  errors: Array<{ url: string; message: string }>
 }
 
-function PlatformConnect({ platform, connections, onConnected }: { platform: Platform; connections: Connection[]; onConnected: () => Promise<void> }) {
-  const [secret, setSecret] = useState('')
+function ApisStep({ onNext }: { onNext: () => void }) {
+  const conns = useApi<{ connections: Connection[] }>('/control/connections')
+  const rapid = (conns.data?.connections ?? []).find((c) => c.marketplace === 'rapidapi')
+  const [key, setKey] = useState('')
+  const [links, setLinks] = useState('')
+  const [result, setResult] = useState<ImportResult | null>(null)
   const action = useAction()
+  const urls = links
+    .split(/[\s,]+/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+  const imported = (rapid?.endpoints.length ?? 0) > 0
+
   return (
-    <Panel>
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="text-lg font-semibold">{platform.label}</h2>
-        {!platform.available ? <Badge>coming soon</Badge> : connections.length ? <Badge tone="good">✓ connected</Badge> : null}
-      </div>
-      <p className="mt-2 text-sm text-ink-3">{platform.availabilityNote}</p>
-      {connections.map((c) => (
-        <p key={c.id} className="mt-3 text-sm text-ink-2">
-          {c.label} · key <code>{c.secret}</code> · {c.endpoints.length} APIs imported
-        </p>
-      ))}
-      {platform.available && connections.length === 0 && (
+    <>
+      <StepHeader title="Add your APIs">
+        Paste the RapidAPI links of the APIs you’re subscribed to. ark3 reads their endpoints and docs, and your key is used only to call them on
+        your behalf. It’s encrypted at rest and only ever shown masked.
+      </StepHeader>
+      <Panel>
         <form
-          className="mt-4 flex flex-wrap gap-2"
+          className="space-y-5"
           onSubmit={(e) => {
             e.preventDefault()
             void action.run(async () => {
-              const r = await api.post<{ connection: { id: string } }>('/control/connections', { marketplace: platform.marketplace, label: `My ${platform.label} account`, secret })
-              if (platform.discovery === 'supported') await api.post(`/control/connections/${r.connection.id}/refresh`)
-              setSecret('')
-              await onConnected()
+              const r = await api.post<ImportResult>('/control/quickstart/import', { ...(key ? { rapidApiKey: key } : {}), urls })
+              setResult(r)
+              setKey('')
+              await conns.reload()
             })
           }}
         >
-          <Input type="password" autoComplete="off" required placeholder={`${platform.label} API key`} value={secret} onChange={(e) => setSecret(e.target.value)} className="min-w-0 flex-1" />
-          <Button type="submit" variant="primary" pending={action.pending}>
-            Connect
+          <Field label="RapidAPI key" hint={rapid ? `Saved: ${rapid.secret}. Enter a new one only to replace it.` : 'One key covers every API you subscribe to on RapidAPI.'}>
+            <Input type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} required={!rapid} placeholder={rapid ? 'Keep current key' : 'Your X-RapidAPI-Key'} />
+          </Field>
+          <Field label="API links" hint="One per line, e.g. https://rapidapi.com/provider/api/name">
+            <Textarea rows={4} value={links} onChange={(e) => setLinks(e.target.value)} required placeholder={'https://rapidapi.com/…/api/…\nhttps://rapidapi.com/…/api/…'} className="font-mono text-xs" />
+          </Field>
+          <Button type="submit" variant="primary" pending={action.pending} disabled={urls.length === 0}>
+            {action.pending ? 'Reading your APIs…' : 'Add APIs'}
           </Button>
         </form>
-      )}
-      <ErrorText>{action.error}</ErrorText>
-    </Panel>
-  )
-}
-
-/* ---------------------------------------------------------------- */
-/* Step 3: account / groups                                           */
-/* ---------------------------------------------------------------- */
-
-function WorkspaceStep({ onCreate, onBack }: { onCreate: () => void; onBack: () => void }) {
-  const { me } = useSession()
-  const groups = useApi<{ groups: GroupSummary[] }>('/control/groups')
-  const conns = useApi<{ connections: Connection[] }>('/control/connections')
-  const apiCount = (conns.data?.connections ?? []).reduce((n, c) => n + c.endpoints.length, 0)
-  return (
-    <>
-      <StepHeader title="Your account">Groups bundle equivalent APIs behind one stable endpoint. Requests only ever fall back within a group.</StepHeader>
-      <div className="grid gap-4 md:grid-cols-3">
-        <Panel>
-          <p className="text-xs text-ink-3">Signed in as</p>
-          <p className="mt-1 truncate font-medium">{me?.user.email}</p>
-        </Panel>
-        <Panel>
-          <p className="text-xs text-ink-3">Namespace (used in your URLs)</p>
-          <p className="mt-1 font-mono text-sm">{me?.user.publicId}</p>
-        </Panel>
-        <Panel>
-          <p className="text-xs text-ink-3">Connected</p>
-          <p className="mt-1 font-medium">
-            {conns.data?.connections.length ?? 0} platform(s) · {apiCount} APIs
-          </p>
-        </Panel>
-      </div>
-      <Panel className="mt-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-lg font-semibold">Groups</h2>
-          <Button variant="primary" onClick={onCreate}>
-            <Plus className="size-4" aria-hidden /> Create new group
-          </Button>
-        </div>
-        {groups.data?.groups.length ? (
-          <ul className="mt-4 divide-y divide-line">
-            {groups.data.groups.map((g) => (
-              <li key={g.id} className="flex items-center justify-between gap-3 py-3 text-sm">
-                <span className="font-medium">{g.display_name}</span>
-                <Link to={`/app/groups/${g.id}`} className="text-accent hover:underline">
-                  Open
-                </Link>
+        <ErrorText>{action.error}</ErrorText>
+        {result && (
+          <ul className="mt-5 space-y-2 text-sm">
+            {result.apis.map((a) => (
+              <li key={a.url} className="flex flex-wrap items-center gap-2 rounded-lg border border-line p-3">
+                <CheckCircle2 className="size-4 text-good" aria-hidden />
+                <span className="font-medium">{a.title}</span>
+                <span className="text-ink-3">
+                  {a.endpoints} endpoints{a.withExamples ? `, ${a.withExamples} with documented examples` : ', no documented examples'}
+                </span>
+              </li>
+            ))}
+            {result.errors.map((e) => (
+              <li key={e.url} className="flex flex-wrap items-center gap-2 rounded-lg border border-bad/40 p-3 text-bad">
+                <XCircle className="size-4" aria-hidden />
+                <span className="break-all">{e.url}</span>: {e.message}
               </li>
             ))}
           </ul>
-        ) : (
-          <p className="mt-4 text-sm text-ink-3">No groups yet. Create your first one to get a stable endpoint.</p>
         )}
       </Panel>
-      <Button variant="ghost" className="mt-6" onClick={onBack}>
-        <ArrowLeft className="size-4" aria-hidden /> Back
-      </Button>
+      <div className="mt-8 flex items-center gap-3">
+        <Button variant="primary" disabled={!imported} onClick={onNext}>
+          Continue <ArrowRight className="size-4" aria-hidden />
+        </Button>
+        {!imported && <span className="text-sm text-ink-3">Add at least one API to continue.</span>}
+      </div>
     </>
   )
 }
 
 /* ---------------------------------------------------------------- */
-/* Step 4: create group (name + list of APIs)                         */
+/* Step 3: create API group (name + endpoint)                         */
 /* ---------------------------------------------------------------- */
 
 const slugify = (s: string) =>
@@ -243,376 +188,193 @@ const slugify = (s: string) =>
 
 function GroupStep({ onBack, onCreated }: { onBack: () => void; onCreated: (id: string) => void }) {
   const { me } = useSession()
-  const conns = useApi<{ connections: Connection[] }>('/control/connections')
   const [name, setName] = useState('')
-  const [picked, setPicked] = useState<Set<string>>(new Set())
   const create = useAction()
-  const usable = (conns.data?.connections ?? []).filter((c) => c.status !== 'invalid')
   const slug = slugify(name)
-  const toggle = (id: string) =>
-    setPicked((p) => {
-      const n = new Set(p)
-      if (n.has(id)) n.delete(id)
-      else n.add(id)
-      return n
-    })
-
   return (
     <>
-      <StepHeader title="Create a group">Name it, then add the APIs that do the same job, e.g. several Instagram post lookups from different providers.</StepHeader>
+      <StepHeader title="Create API Group">Your app will call one endpoint for this group. ark3’s AI then works out the functions your APIs have in common.</StepHeader>
       <Panel>
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="space-y-4">
           <Field label="Group name">
-            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Instagram APIs" autoFocus maxLength={80} />
+            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Vinted APIs" autoFocus maxLength={80} />
           </Field>
-          <Field label="Endpoint">
-            <div className="truncate rounded-md border border-line bg-surface-2 px-3 py-2 font-mono text-xs text-ink-2">
-              {me?.gatewayBaseUrl}/{slug || '…'}
+          <Field label="Group endpoint">
+            <div className="flex items-center gap-2 rounded-md border border-line bg-surface-2 px-3 py-2">
+              <code className="min-w-0 flex-1 truncate text-xs text-ink-2">
+                {me?.gatewayBaseUrl}/{slug || 'your-group'}
+              </code>
+              {slug && <CopyButton text={`${me?.gatewayBaseUrl}/${slug}`} />}
             </div>
           </Field>
         </div>
-      </Panel>
-
-      <Panel className="mt-4">
-        <h2 className="font-semibold">APIs in this group</h2>
-        {usable.flatMap((c) => c.endpoints).length === 0 && <p className="mt-2 text-sm text-ink-3">No APIs imported yet. Add one below.</p>}
-        {usable.map((c) =>
-          c.endpoints.length ? (
-            <div key={c.id} className="mt-4">
-              <p className="text-xs text-ink-3">{c.platform?.label ?? c.marketplace}</p>
-              <ul className="mt-2 grid gap-2 sm:grid-cols-2">
-                {c.endpoints.map((e) => (
-                  <li key={e.id}>
-                    <label className={`flex items-start gap-3 rounded-lg border p-3 ${picked.has(e.id) ? 'border-accent/60 bg-accent/[0.05]' : 'border-line hover:bg-surface-2'}`}>
-                      <input type="checkbox" className="mt-1 size-4 accent-[var(--accent)]" checked={picked.has(e.id)} onChange={() => toggle(e.id)} />
-                      <span className="min-w-0">
-                        <span className="block text-sm font-medium">{e.name}</span>
-                        <span className="block truncate font-mono text-[11px] text-ink-3">
-                          {e.method} {e.path}
-                        </span>
-                      </span>
-                    </label>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : null,
+        <ErrorText>{create.error}</ErrorText>
+        {create.pending && (
+          <p className="mt-4 flex items-center gap-2 text-sm text-ink-2">
+            <Loader2 className="size-4 animate-spin" aria-hidden /> Designing your functions and checking every mapping against your APIs’ docs. This
+            takes about a minute.
+          </p>
         )}
-        <AddApi connections={usable} onAdded={async (id) => (await conns.reload(), toggle(id))} />
       </Panel>
-
-      <ErrorText>{create.error}</ErrorText>
       <div className="mt-8 flex flex-wrap gap-3">
-        <Button variant="ghost" onClick={onBack}>
+        <Button variant="ghost" onClick={onBack} disabled={create.pending}>
           <ArrowLeft className="size-4" aria-hidden /> Back
         </Button>
         <Button
           variant="primary"
-          disabled={!slug || picked.size === 0}
+          disabled={!slug}
           pending={create.pending}
           onClick={() =>
             create.run(async () => {
-              const r = await api.post<{ group: { id: string } }>('/control/groups', { displayName: name, slug, endpointIds: [...picked] })
+              const r = await api.post<{ group: { id: string; slug: string } }>('/control/quickstart/design', { displayName: name })
               onCreated(r.group.id)
             })
           }
         >
-          Create group with {picked.size} API{picked.size === 1 ? '' : 's'} <ArrowRight className="size-4" aria-hidden />
+          <Sparkles className="size-4" aria-hidden /> Create group
         </Button>
       </div>
     </>
   )
 }
 
-/** Add an API the customer subscribes to, from an example URL in the marketplace docs. */
-function AddApi({ connections, onAdded }: { connections: Connection[]; onAdded: (endpointId: string) => void }) {
-  const [open, setOpen] = useState(false)
-  const [connectionId, setConnectionId] = useState('')
-  const [name, setName] = useState('')
-  const [supplier, setSupplier] = useState('')
-  const [method, setMethod] = useState<'GET' | 'POST'>('GET')
-  const [url, setUrl] = useState('')
-  const [body, setBody] = useState('')
-  const action = useAction()
-  const marketplaces = connections.filter((c) => c.marketplace !== 'mock')
-  const conn = connections.find((c) => c.id === connectionId) ?? marketplaces[0] ?? connections[0]
-
-  if (!open) {
-    return (
-      <Button className="mt-5" onClick={() => setOpen(true)}>
-        <Plus className="size-4" aria-hidden /> Add an API you subscribe to
-      </Button>
-    )
-  }
-  return (
-    <form
-      className="mt-5 grid gap-3 rounded-xl border border-line bg-surface-2 p-4 sm:grid-cols-2"
-      onSubmit={(e) => {
-        e.preventDefault()
-        void action.run(async () => {
-          let u: URL
-          try {
-            u = new URL(url)
-          } catch {
-            throw new Error('Paste the full example URL from the API’s docs, including https://')
-          }
-          let parsedBody: Record<string, unknown> | undefined
-          if (method === 'POST' && body.trim()) {
-            try {
-              parsedBody = JSON.parse(body)
-            } catch {
-              throw new Error('Example body is not valid JSON')
-            }
-          }
-          const r = await api.post<{ endpoint: { id: string } }>('/control/imports', {
-            connectionId: conn.id,
-            name,
-            supplier: supplier || name,
-            method,
-            baseUrl: u.origin,
-            path: decodeURIComponent(u.pathname) || '/',
-            staticHeaders: conn.marketplace === 'rapidapi' ? { 'X-RapidAPI-Host': u.hostname } : {},
-            sampleRequest: { query: Object.fromEntries(u.searchParams), ...(parsedBody ? { body: parsedBody } : {}) },
-          })
-          setName('')
-          setSupplier('')
-          setUrl('')
-          setBody('')
-          setOpen(false)
-          onAdded(r.endpoint.id)
-        })
-      }}
-    >
-      <Field label="Platform">
-        <Select value={conn?.id ?? ''} onChange={(e) => setConnectionId(e.target.value)}>
-          {connections.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.platform?.label ?? c.marketplace}
-            </option>
-          ))}
-        </Select>
-      </Field>
-      <Field label="Name">
-        <Input value={name} onChange={(e) => setName(e.target.value)} required placeholder="Instagram post lookup" />
-      </Field>
-      <div className="sm:col-span-2">
-        <Field label="Example request URL" hint="Copy it from the API’s docs or playground, with an example value, e.g. https://example-api.p.rapidapi.com/post?code=abc123">
-          <Input value={url} onChange={(e) => setUrl(e.target.value)} required className="font-mono text-xs" />
-        </Field>
-      </div>
-      <Field label="Method">
-        <Select value={method} onChange={(e) => setMethod(e.target.value as 'GET' | 'POST')}>
-          <option>GET</option>
-          <option>POST</option>
-        </Select>
-      </Field>
-      <Field label="Provider (optional)" hint="Who really serves the data. Same supplier on two marketplaces = one backup, not two.">
-        <Input value={supplier} onChange={(e) => setSupplier(e.target.value)} />
-      </Field>
-      {method === 'POST' && (
-        <div className="sm:col-span-2">
-          <Field label="Example JSON body">
-            <Textarea rows={3} value={body} onChange={(e) => setBody(e.target.value)} placeholder='{"shortcode": "abc123"}' />
-          </Field>
-        </div>
-      )}
-      <div className="flex gap-2 sm:col-span-2">
-        <Button type="submit" variant="primary" pending={action.pending}>
-          Add API
-        </Button>
-        <Button type="button" variant="ghost" onClick={() => setOpen(false)}>
-          Cancel
-        </Button>
-      </div>
-      <div className="sm:col-span-2">
-        <ErrorText>{action.error}</ErrorText>
-      </div>
-    </form>
-  )
-}
-
 /* ---------------------------------------------------------------- */
-/* Step 5: AI normalises functions + editable example payloads        */
+/* Step 4: AI-designed functions + editable example payloads          */
 /* ---------------------------------------------------------------- */
 
-function NormaliseStep({ groupId, onNext }: { groupId: string; onNext: () => void }) {
-  const group = useApi<GroupDetail>(`/control/groups/${groupId}`)
-  const status = useApi<{ aiAvailable: boolean; aiModel: string | null }>('/control/onboarding')
-  const [consent, setConsent] = useState(false)
-  const [results, setResults] = useState<Record<string, NormaliseResult | { error: string }>>({})
-  const [running, setRunning] = useState<string | null>(null)
-  const [pasting, setPasting] = useState<string | null>(null)
-  const [pasteText, setPasteText] = useState('')
+type Candidate = ProposalResult['proposals'][number]['candidates'][number] & { sampleInput?: Record<string, string> }
+
+function FunctionsStep({ groupId, onNext }: { groupId: string; onNext: () => void }) {
   const [proposal, setProposal] = useState<ProposalResult | null>(null)
   const [examples, setExamples] = useState<Record<string, string>>({})
+  const [mapping, setMapping] = useState<string | null>(null)
+  const [mapNote, setMapNote] = useState<Record<string, string>>({})
+  const load = useAction()
   const save = useAction()
-  const sources = (group.data?.sources ?? []).filter((s) => s.enabled)
 
-  const runOne = async (sourceId: string, sample?: unknown) => {
-    setRunning(sourceId)
+  const refresh = () =>
+    load.run(async () => {
+      const r = await api.post<ProposalResult>(`/control/groups/${groupId}/functions/propose`)
+      setProposal(r)
+      setExamples((prev) => {
+        const next = { ...prev }
+        for (const p of r.proposals) {
+          if (next[p.operation]) continue
+          const c = (p.candidates as Candidate[]).find((x) => x.valid && x.sampleInput)
+          next[p.operation] = JSON.stringify(c?.sampleInput ?? {}, null, 2)
+        }
+        return next
+      })
+    })
+  useEffect(() => {
+    void refresh()
+  }, [groupId]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const mapWithTestCall = async (sourceId: string) => {
+    setMapping(sourceId)
     try {
-      const r = await api.post<NormaliseResult>(`/control/groups/${groupId}/sources/${sourceId}/normalise`, sample === undefined ? { consent } : { sampleResponse: sample })
-      setResults((m) => ({ ...m, [sourceId]: r }))
-      if (r.operation && r.sampleInput) setExamples((e) => (e[r.operation!.slug] ? e : { ...e, [r.operation!.slug]: JSON.stringify(r.sampleInput, null, 2) }))
+      await api.post(`/control/groups/${groupId}/sources/${sourceId}/normalise`, { consent: true })
+      setMapNote((m) => ({ ...m, [sourceId]: 'Mapped from one test request.' }))
+      await refresh()
     } catch (e) {
-      setResults((m) => ({ ...m, [sourceId]: { error: (e as Error).message } }))
+      setMapNote((m) => ({ ...m, [sourceId]: (e as Error).message }))
     } finally {
-      setRunning(null)
+      setMapping(null)
     }
   }
-  const runAll = async () => {
-    for (const s of sources) await runOne(s.id)
-  }
 
-  const done = sources.length > 0 && sources.every((s) => results[s.id] && !('error' in results[s.id]))
-  useEffect(() => {
-    if (!done) return
-    void api.post<ProposalResult>(`/control/groups/${groupId}/functions/propose`).then(setProposal)
-  }, [done, groupId])
+  if (!proposal) return load.error ? <ErrorText>{load.error}</ErrorText> : <p className="flex items-center gap-2 text-ink-3"><Loader2 className="size-4 animate-spin" aria-hidden /> Loading your functions…</p>
+  const usable = proposal.proposals.filter((p) => p.candidates.some((c) => c.valid))
 
   return (
     <>
-      <StepHeader title="Normalise with AI">
-        ark3 learns what each API returns and maps it to one standard request and response, so your app never has to change when an API does. Every
-        mapping is tested before you can publish it.
+      <StepHeader title="Your functions">
+        ark3’s AI designed these from what your APIs have in common, and checked each mapping against their documented examples. Edit an example
+        payload if you like. It’s used for testing.
       </StepHeader>
-      {status.data && !status.data.aiAvailable && (
-        <p className="mb-4 rounded-lg border border-warn/50 px-4 py-3 text-sm text-warn">
-          AI isn’t configured on this server yet (no OPENAI_API_KEY), so only APIs with a built-in mapping can be normalised.
-        </p>
-      )}
-      <Panel>
-        <label className="flex items-start gap-3 text-sm">
-          <input type="checkbox" className="mt-0.5 size-4 accent-[var(--accent)]" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
-          <span>
-            Allow ark3 to make <strong>one test request per API</strong> with my key, using its example parameters. Each uses one call of my quota
-            with that provider.
-          </span>
-        </label>
-        <ul className="mt-5 space-y-3">
-          {sources.map((s) => {
-            const r = results[s.id]
-            return (
-              <li key={s.id} className="rounded-xl border border-line p-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="font-medium">{s.name}</p>
-                    <p className="text-xs text-ink-3">{s.supplier}</p>
-                  </div>
-                  <div className="flex gap-2">
-                    <Button onClick={() => setPasting(pasting === s.id ? null : s.id)}>Paste a sample</Button>
-                    <Button variant="primary" disabled={!consent || running !== null} pending={running === s.id} onClick={() => void runOne(s.id)}>
-                      <Sparkles className="size-4" aria-hidden /> Normalise
-                    </Button>
-                  </div>
-                </div>
-                {pasting === s.id && (
-                  <div className="mt-3 space-y-2">
-                    <Textarea rows={5} value={pasteText} onChange={(e) => setPasteText(e.target.value)} placeholder="Paste an example JSON response from the API’s docs" />
-                    <Button
-                      onClick={() => {
-                        try {
-                          const parsed = JSON.parse(pasteText)
-                          setPasting(null)
-                          setPasteText('')
-                          void runOne(s.id, parsed)
-                        } catch {
-                          setResults((m) => ({ ...m, [s.id]: { error: 'That isn’t valid JSON.' } }))
-                        }
-                      }}
-                    >
-                      Use this sample
-                    </Button>
-                  </div>
-                )}
-                {r && 'error' in r && <p className="mt-3 text-sm text-bad">{r.error}</p>}
-                {r && !('error' in r) && (
-                  <div className="mt-3 space-y-2 text-sm">
-                    <p className="flex flex-wrap items-center gap-2">
-                      {r.valid ? <CheckCircle2 className="size-4 text-good" aria-hidden /> : <XCircle className="size-4 text-bad" aria-hidden />}
-                      {r.operation ? (
-                        <>
-                          Maps to <code>{r.operation.functionSlug}</code> <span className="text-ink-3">({r.operation.title})</span>
-                        </>
-                      ) : (
-                        'Doesn’t match a supported function yet'
-                      )}
-                      <Badge tone="neutral">{r.provenance?.kind === 'ai' ? `AI · ${r.provenance.model}` : 'built-in mapping'}</Badge>
-                      {r.provenance?.sampleSource && <Badge tone="neutral">{r.provenance.sampleSource === 'live_call' ? '1 test request' : 'pasted sample'}</Badge>}
-                    </p>
-                    <div className="flex flex-wrap gap-1.5">
-                      {r.tests.map((t) => (
-                        <Badge key={t.name} tone={t.passed ? 'good' : 'bad'}>
-                          {t.passed ? '✓' : '✕'} {t.name}
-                          {t.detail ? `: ${t.detail}` : ''}
-                        </Badge>
-                      ))}
-                    </div>
-                    {r.notes && <p className="text-xs text-ink-3">{r.notes}</p>}
-                  </div>
-                )}
-              </li>
-            )
-          })}
-        </ul>
-        {sources.length > 1 && (
-          <Button className="mt-4" disabled={!consent || running !== null} onClick={() => void runAll()}>
-            {running ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Sparkles className="size-4" aria-hidden />} Normalise all
-          </Button>
-        )}
-      </Panel>
-
-      {proposal && proposal.proposals.length > 0 && (
-        <Panel className="mt-4">
-          <h2 className="font-semibold">Your functions</h2>
-          <p className="mt-1 text-sm text-ink-3">Edit the example payload if you like. It’s used for testing and shown in your docs.</p>
-          <div className="mt-4 space-y-4">
-            {proposal.proposals.map((p) => {
-              const valid = p.candidates.filter((c) => c.valid)
-              return (
-                <div key={p.operation} className="rounded-xl border border-line p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p>
-                      <code className="font-semibold">{p.functionSlug}</code> <span className="text-sm text-ink-3">{p.title}</span>
-                    </p>
-                    <Badge tone={p.coverage.failureDomains >= 2 ? 'good' : 'warn'}>
-                      {p.coverage.failureDomains} independent provider{p.coverage.failureDomains === 1 ? '' : 's'}
-                    </Badge>
-                  </div>
-                  <p className="mt-1 text-xs text-ink-3">Served by {valid.map((c) => c.provider).join(', ') || 'no valid sources yet'}</p>
+      <div className="space-y-4">
+        {proposal.proposals.map((p) => {
+          const valid = p.candidates.filter((c) => c.valid)
+          return (
+            <Panel key={p.operation}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p>
+                  <code className="text-lg font-semibold">{p.functionSlug}</code> <span className="text-sm text-ink-3">{p.title}</span>
+                </p>
+                <Badge tone={p.coverage.failureDomains >= 2 ? 'good' : valid.length ? 'warn' : 'bad'}>
+                  {p.coverage.failureDomains >= 2 ? `● backed by ${p.coverage.failureDomains} providers` : valid.length ? '◐ 1 provider, no backup' : 'not usable yet'}
+                </Badge>
+              </div>
+              <ul className="mt-3 space-y-1 text-sm">
+                {p.candidates.map((c) => (
+                  <li key={c.groupSourceId} className="flex flex-wrap items-center gap-2">
+                    {c.valid ? <CheckCircle2 className="size-4 text-good" aria-hidden /> : <XCircle className="size-4 text-bad" aria-hidden />}
+                    <span>{c.provider}</span>
+                    <span className="text-ink-3">{c.endpointName.split(' · ').slice(1).join(' · ') || c.endpointName}</span>
+                    {!c.valid && <span className="text-xs text-ink-3">{c.tests.find((t) => !t.passed)?.detail ?? c.tests.find((t) => !t.passed)?.name}</span>}
+                  </li>
+                ))}
+              </ul>
+              {valid.length > 0 && (
+                <div className="mt-4">
                   <Field label="Example payload">
                     <Textarea rows={3} value={examples[p.operation] ?? '{}'} onChange={(e) => setExamples((x) => ({ ...x, [p.operation]: e.target.value }))} />
                   </Field>
                 </div>
-              )
-            })}
-          </div>
-          <ErrorText>{save.error}</ErrorText>
-          <Button
-            variant="primary"
-            className="mt-5"
-            pending={save.pending}
-            onClick={() =>
-              save.run(async () => {
-                for (const p of proposal.proposals) {
-                  const ids = p.candidates.filter((c) => c.valid).map((c) => c.groupSourceId)
-                  if (!ids.length) continue
-                  let exampleInput: Record<string, string> | undefined
-                  try {
-                    exampleInput = JSON.parse(examples[p.operation] ?? '{}')
-                  } catch {
-                    throw new Error(`Example payload for ${p.functionSlug} is not valid JSON`)
-                  }
-                  await api.post(`/control/groups/${groupId}/functions`, { operation: p.operation, groupSourceIds: ids, exampleInput })
-                }
-                onNext()
+              )}
+            </Panel>
+          )
+        })}
+        {proposal.unmapped.length > 0 && (
+          <Panel>
+            <h2 className="font-semibold">APIs without documented examples</h2>
+            <p className="mt-1 text-sm text-ink-3">
+              These don’t publish example responses, so ark3 needs one test request each to map them. Each uses one call of your quota with that
+              provider.
+            </p>
+            <ul className="mt-3 space-y-2">
+              {proposal.unmapped.map((u) => (
+                <li key={u.groupSourceId} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line p-3 text-sm">
+                  <span>{u.endpointName}</span>
+                  <span className="flex items-center gap-2">
+                    {mapNote[u.groupSourceId] && <span className="text-xs text-ink-3">{mapNote[u.groupSourceId]}</span>}
+                    <Button pending={mapping === u.groupSourceId} disabled={mapping !== null} onClick={() => void mapWithTestCall(u.groupSourceId)}>
+                      Map with 1 test request
+                    </Button>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </Panel>
+        )}
+      </div>
+      <ErrorText>{save.error}</ErrorText>
+      <Button
+        variant="primary"
+        className="mt-8"
+        disabled={usable.length === 0}
+        pending={save.pending}
+        onClick={() =>
+          save.run(async () => {
+            for (const p of usable) {
+              let exampleInput: Record<string, string> | undefined
+              try {
+                exampleInput = JSON.parse(examples[p.operation] ?? '{}')
+              } catch {
+                throw new Error(`Example payload for ${p.functionSlug} is not valid JSON`)
+              }
+              await api.post(`/control/groups/${groupId}/functions`, {
+                operation: p.operation,
+                groupSourceIds: p.candidates.filter((c) => c.valid).map((c) => c.groupSourceId),
+                exampleInput,
               })
             }
-          >
-            Save functions and continue <ArrowRight className="size-4" aria-hidden />
-          </Button>
-        </Panel>
-      )}
+            onNext()
+          })
+        }
+      >
+        Save {usable.length} function{usable.length === 1 ? '' : 's'} and continue <ArrowRight className="size-4" aria-hidden />
+      </Button>
     </>
   )
 }
