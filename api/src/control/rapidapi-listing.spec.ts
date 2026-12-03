@@ -93,13 +93,13 @@ describe('listings that leave the OpenAPI document out of the page', () => {
 
   function fakeRapidApi(graphql: () => Response) {
     const calls: Array<{ url: string; init?: RequestInit }> = [];
-    const impl = (async (url: string, init?: RequestInit) => {
+    const impl = (url: string, init?: RequestInit): Promise<Response> => {
       calls.push({ url, init });
-      if (url === ref.url) return new Response(html, { status: 200 });
+      if (url === ref.url) return Promise.resolve(new Response(html, { status: 200 }));
       if (url.endsWith('/gateway/csrf'))
-        return new Response(JSON.stringify({ csrfToken: 'tok' }), { status: 200, headers: { 'set-cookie': 'csrf=abc; Path=/' } });
-      return graphql();
-    }) as unknown as typeof fetch;
+        return Promise.resolve(new Response(JSON.stringify({ csrfToken: 'tok' }), { status: 200, headers: { 'set-cookie': 'csrf=abc; Path=/' } }));
+      return Promise.resolve(graphql());
+    };
     return { impl, calls };
   }
 
@@ -110,7 +110,11 @@ describe('listings that leave the OpenAPI document out of the page', () => {
     const gql = calls.find((c) => c.url.endsWith('/gateway/graphql'))!;
     expect((gql.init!.headers as Record<string, string>)['csrf-token']).toBe('tok');
     expect((gql.init!.headers as Record<string, string>).cookie).toBe('csrf=abc');
-    expect(JSON.parse(String(gql.init!.body)).variables).toEqual({ apiOwnerSlug: 'irrors-apis', apiSlug: 'instagram-looter2', apiVersionId: 'apiversion_1' });
+    expect(JSON.parse(gql.init!.body as string).variables).toEqual({
+      apiOwnerSlug: 'irrors-apis',
+      apiSlug: 'instagram-looter2',
+      apiVersionId: 'apiversion_1',
+    });
   });
 
   it('still imports the routes if RapidAPI refuses or changes that query', async () => {
@@ -122,6 +126,6 @@ describe('listings that leave the OpenAPI document out of the page', () => {
       expect(listing.endpoints).toHaveLength(2);
       expect(listing.endpoints[0].params).toEqual([]);
     }
-    await expect(fetchListingSpec(ref, undefined, (async () => { throw new Error('down'); }) as unknown as typeof fetch)).resolves.toBeNull();
+    await expect(fetchListingSpec(ref, undefined, () => Promise.reject(new Error('down')))).resolves.toBeNull();
   });
 });

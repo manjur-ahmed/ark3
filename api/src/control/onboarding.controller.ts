@@ -1,6 +1,6 @@
 import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, UseGuards } from '@nestjs/common';
 import { z } from 'zod';
-import { AdapterMapping, UpstreamRequest } from '../adapters/mapping';
+import { AdapterMapping } from '../adapters/mapping';
 import { templateByKey } from '../adapters/templates';
 import { ApiError, badRequest, notFound } from '../common/http-error';
 import { connectorFor } from '../connectors/connectors';
@@ -8,7 +8,7 @@ import { GatewayCore } from '../core/gateway-core';
 import { buildSampleRequest } from '../core/sample-call';
 import { Db } from '../db/db';
 import { getOperation, loadCatalog, OperationCatalog, OperationDefinition } from '../operations/registry';
-import { MIN_CONFIDENCE, openAiConfig, PROMPT_VERSION, proposeWithOpenAi, SampleRequest, sampleHash } from './ai-mapper';
+import { MIN_CONFIDENCE, openAiConfig, PROMPT_VERSION, proposeWithOpenAi, sampleHash } from './ai-mapper';
 import { testMapping } from './proposer';
 import { audit, CurrentSession, parse, SessionGuard } from './session';
 import type { Session } from './session';

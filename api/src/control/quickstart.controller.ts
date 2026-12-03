@@ -108,7 +108,8 @@ export function linkMarketplace(url: string): Marketplace | null {
 
 /** Why a build's test call didn't give an example, in words for the customer. */
 export function sampleProblem(status: number, failure: string | undefined, platform = 'the platform'): string {
-  if (status === 401 || status === 403) return `${platform} refused the call (HTTP ${status}): check you’re subscribed to this API with the key you added`;
+  if (status === 401 || status === 403)
+    return `${platform} refused the call (HTTP ${status}): check you’re subscribed to this API with the key you added`;
   if (status === 429) return `${platform} said the plan’s rate limit or quota was reached (HTTP 429)`;
   if (failure === 'timeout') return 'the API didn’t answer in time';
   if (status >= 200 && status < 300) return 'the API answered with no data for the example inputs';
@@ -364,7 +365,9 @@ export class QuickstartController implements OnApplicationBootstrap {
         await this.saveNotes(input.groupId, notes);
         if (!urls.length) {
           throw new Error(
-            crawled.skipped.length ? `We couldn’t read any of your API pages. ${crawled.skipped[0].message}.` : 'We couldn’t read any of your API pages yet.',
+            crawled.skipped.length
+              ? `We couldn’t read any of your API pages. ${crawled.skipped[0].message}.`
+              : 'We couldn’t read any of your API pages yet.',
           );
         }
       }
@@ -525,12 +528,8 @@ export class QuickstartController implements OnApplicationBootstrap {
                        - case when $2::jsonb ? 'responseExample' then 'exampleSource' else '' end,
                  sample_request = $3, listing_url = coalesce(listing_url, $4)
                where id = $1`,
-              [
-              exists.id,
-              doc,
-              sampleRequestFor(e),
-              listing.url,
-            ]);
+              [exists.id, doc, sampleRequestFor(e), listing.url],
+            );
             continue;
           }
           await this.db.many(
