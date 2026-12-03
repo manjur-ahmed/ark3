@@ -6,9 +6,12 @@ import { Db } from '../db/db';
 import { audit, CurrentSession, parse, SessionGuard } from './session';
 import type { Session } from './session';
 
+// groups: [] creates an unbound key that can call nothing. Onboarding makes
+// one on page load and binds it to the group when the group is created
+// (POST /control/groups with keyId), so the key never has wider access.
 const CreateKey = z.object({
   name: z.string().trim().min(1).max(60),
-  groups: z.union([z.literal('all'), z.array(z.string().uuid()).min(1).max(100)]).default('all'),
+  groups: z.union([z.literal('all'), z.array(z.string().uuid()).max(100)]).default('all'),
 });
 
 @Controller('control/keys')

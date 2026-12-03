@@ -7,7 +7,7 @@ import { UpstreamRequest } from '../adapters/mapping';
 import { loadConfig } from '../config';
 import { sendHttp } from '../net/http';
 
-export type Marketplace = 'mock' | 'rapidapi' | 'zyla' | 'apilayer';
+export type Marketplace = 'mock' | 'rapidapi' | 'zyla' | 'apimarket';
 
 export interface DiscoveredSubscription {
   template: string;
@@ -109,52 +109,79 @@ class RapidApiConnector implements Connector {
   }
 }
 
+/**
+ * Zyla API Hub: one account key for every API the customer subscribes to. Calls go to
+ * https://zylalabs.com/api/{apiId}/{name}/{endpointId}/{endpoint} with "Authorization: Bearer <key>".
+ * Its API pages are read through ScraperAPI (they sit behind a bot check); see zyla-listing.ts.
+ */
+class ZylaConnector implements Connector {
+  info(): ConnectorInfo {
+    const live = loadConfig().liveUpstreams;
+    return {
+      marketplace: 'zyla',
+      label: 'Zyla API Hub',
+      available: true,
+      availabilityNote: live
+        ? 'Live calls enabled. Requests use your own Zyla API key and existing subscriptions.'
+        : 'Live calls are disabled in this environment (ARK3_LIVE_UPSTREAMS=false). APIs can be imported but will not be called.',
+      discovery: 'unknown',
+      discoveryNote: 'Zyla doesn’t list a key’s subscriptions; add the APIs you subscribe to by their Zyla page links.',
+      liveDispatch: live,
+    };
+  }
+  validateCredential() {
+    // Like RapidAPI, a key can only be proven by calling an API it's subscribed to.
+    return Promise.resolve('unverified' as const);
+  }
+  buildAuthHeaders(secret: string) {
+    return { authorization: `Bearer ${secret}` };
+  }
+  canDispatch() {
+    return loadConfig().liveUpstreams;
+  }
+}
+
+/**
+ * API.market: one account key for every product the customer subscribes to. Calls go to
+ * https://prod.api.market/api/v1/{provider}/{product}{path} with "x-api-market-key: <key>".
+ * Product pages are public and not behind a bot check; see apimarket-listing.ts.
+ */
+class ApiMarketConnector implements Connector {
+  info(): ConnectorInfo {
+    const live = loadConfig().liveUpstreams;
+    return {
+      marketplace: 'apimarket',
+      label: 'API.market',
+      available: true,
+      availabilityNote: live
+        ? 'Live calls enabled. Requests use your own API.market key and existing subscriptions.'
+        : 'Live calls are disabled in this environment (ARK3_LIVE_UPSTREAMS=false). APIs can be imported but will not be called.',
+      discovery: 'unknown',
+      discoveryNote: 'API.market doesn’t list a key’s subscriptions; add the APIs you subscribe to by their product page links.',
+      liveDispatch: live,
+    };
+  }
+  validateCredential() {
+    return Promise.resolve('unverified' as const);
+  }
+  buildAuthHeaders(secret: string) {
+    return { 'x-api-market-key': secret };
+  }
+  canDispatch() {
+    return loadConfig().liveUpstreams;
+  }
+}
+
 // Direct connections to individual HTTPS APIs are deliberately not offered
 // (product decision, 2026-11-27): upstream access comes only through
 // supported marketplaces. There is no 'direct' connector, so the API refuses
 // to create one and nothing can dispatch through one.
 
-class UnverifiedConnector implements Connector {
-  constructor(
-    private readonly marketplace: Marketplace,
-    private readonly label: string,
-    private readonly note: string,
-  ) {}
-  info(): ConnectorInfo {
-    return {
-      marketplace: this.marketplace,
-      label: this.label,
-      available: false,
-      availabilityNote: this.note,
-      discovery: 'unknown',
-      discoveryNote: 'Discovery capability has not been verified.',
-      liveDispatch: false,
-    };
-  }
-  validateCredential(): Promise<'unverified'> {
-    return Promise.reject(new Error(`${this.label} is not available yet`));
-  }
-  buildAuthHeaders(): Record<string, string> {
-    throw new Error(`${this.label} is not available yet`);
-  }
-  canDispatch() {
-    return false;
-  }
-}
-
 const CONNECTORS: Record<Marketplace, Connector> = {
   mock: new MockConnector(),
   rapidapi: new RapidApiConnector(),
-  zyla: new UnverifiedConnector(
-    'zyla',
-    'Zyla API Hub',
-    'Not available yet: access, terms for gateway use and the auth pattern are still being verified.',
-  ),
-  apilayer: new UnverifiedConnector(
-    'apilayer',
-    'APILayer',
-    'Not available yet: access, terms for gateway use and the auth pattern are still being verified.',
-  ),
+  zyla: new ZylaConnector(),
+  apimarket: new ApiMarketConnector(),
 };
 
 export const MARKETPLACES = Object.keys(CONNECTORS) as Marketplace[];

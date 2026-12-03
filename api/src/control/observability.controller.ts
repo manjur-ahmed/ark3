@@ -1,6 +1,6 @@
 import { Controller, Get, Query, UseGuards, Param, Inject } from '@nestjs/common';
 import { z } from 'zod';
-import { notFound } from '../common/http-error';
+import { badRequest, notFound } from '../common/http-error';
 import { loadConfig } from '../config';
 import { STATE_STORE } from '../core/core.module';
 import { Db } from '../db/db';
@@ -46,6 +46,7 @@ export class ObservabilityController {
       z.object({
         groupId: z.string().uuid().optional(),
         functionId: z.string().uuid().optional(),
+        outcome: z.enum(['success', 'error']).optional(),
         cursor: z.string().optional(),
         limit: z.coerce.number().int().min(1).max(100).default(25),
       }),
@@ -58,9 +59,17 @@ export class ObservabilityController {
          from request_traces t left join groups g on g.id = t.group_id left join group_functions gf on gf.id = t.function_id
          left join endpoints e on e.id = t.served_by_endpoint_id left join providers p on p.id = e.provider_id
         where t.workspace_id = $1 and ($2::uuid is null or t.group_id = $2) and ($3::uuid is null or t.function_id = $3)
-          and ($4::timestamptz is null or (t.created_at, t.id) < ($4, $5::uuid))
+          and ($4::timestamptz is null or (t.created_at, t.id) < ($4, $5::uuid)) and ($7::text is null or t.outcome = $7)
         order by t.created_at desc, t.id desc limit $6`,
-      [s.workspaceId, q.groupId ?? null, q.functionId ?? null, cursor?.at ?? null, cursor?.id ?? '00000000-0000-0000-0000-000000000000', q.limit + 1],
+      [
+        s.workspaceId,
+        q.groupId ?? null,
+        q.functionId ?? null,
+        cursor?.at ?? null,
+        cursor?.id ?? '00000000-0000-0000-0000-000000000000',
+        q.limit + 1,
+        q.outcome ?? null,
+      ],
     );
     const page = rows.slice(0, q.limit);
     return { requests: page, nextCursor: rows.length > q.limit ? encodeCursor(page[page.length - 1].created_at, page[page.length - 1].id) : null };
@@ -154,21 +163,52 @@ export class ObservabilityController {
   }
 
   @Get('audit')
+  /**
+   * The workspace's event log, newest first, a page at a time. ?cursor (from nextCursor) continues it,
+   * ?type narrows it to one kind (group, function, key, connection, build), ?targets to given IDs.
+   */
   async audit(@CurrentSession() s: Session, @Query() query: Record<string, string>) {
-    // Optional ?targets=<uuid>,<uuid> narrows the log to one group and its functions.
-    const q = parse(z.object({ targets: z.string().max(2000).optional() }), query);
+    const q = parse(
+      z.object({
+        targets: z.string().max(2000).optional(),
+        type: z.enum(['group', 'function', 'key', 'connection', 'build']).optional(),
+        limit: z.coerce.number().int().min(1).max(100).default(100),
+        cursor: z.string().max(200).optional(),
+      }),
+      query,
+    );
     const targets = q.targets
       ?.split(',')
       .map((t) => t.trim())
       .filter((t) => /^[0-9a-f-]{36}$/.test(t));
+    // Builds are recorded as quickstart.* events.
+    const prefix = q.type ? `${q.type === 'build' ? 'quickstart' : q.type}.%` : null;
+    let after: [string, string] | null = null;
+    if (q.cursor) {
+      const [ts, id] = Buffer.from(q.cursor, 'base64url').toString().split('|');
+      if (!ts || !/^[0-9a-f-]{36}$/.test(id ?? '') || Number.isNaN(Date.parse(ts))) throw badRequest('Invalid cursor');
+      after = [ts, id];
+    }
+    const rows = await this.db.many(
+      `select a.id, a.action, a.target, a.detail, a.created_at, u.email as actor,
+              -- What the event was about, by name (whatever kind of thing the target is).
+              coalesce(g.display_name, gf.slug, k.name, c.label) as target_name,
+              coalesce(g.id, gf.group_id) as group_id
+         from audit_events a left join users u on u.id = a.actor_id
+         left join groups g on g.id::text = a.target
+         left join group_functions gf on gf.id::text = a.target
+         left join gateway_keys k on k.id::text = a.target
+         left join connections c on c.id::text = a.target
+        where a.workspace_id = $1 and ($2::text[] is null or a.target = any($2)) and ($3::text is null or a.action like $3)
+          and ($4::timestamptz is null or (a.created_at, a.id) < ($4::timestamptz, $5::uuid))
+        order by a.created_at desc, a.id desc limit $6`,
+      [s.workspaceId, targets?.length ? targets : null, prefix, after?.[0] ?? null, after?.[1] ?? null, q.limit + 1],
+    );
+    const page = rows.slice(0, q.limit);
+    const last = page.at(-1);
     return {
-      events: await this.db.many(
-        `select a.action, a.target, a.detail, a.created_at, u.email as actor
-           from audit_events a left join users u on u.id = a.actor_id
-          where a.workspace_id = $1 and ($2::text[] is null or a.target = any($2))
-          order by a.created_at desc limit 100`,
-        [s.workspaceId, targets?.length ? targets : null],
-      ),
+      events: page,
+      nextCursor: rows.length > q.limit && last ? Buffer.from(`${new Date(last.created_at).toISOString()}|${last.id}`).toString('base64url') : null,
     };
   }
 }

@@ -2,7 +2,7 @@
 
 ## Open decisions (from the spec)
 - [x] "Datalayer" is APILayer (confirmed by the owner 2026-11-28)
-- [ ] APILayer: access, terms for gateway use, auth pattern (see https://docs.apilayer.com/)
+- [x] APILayer: dropped (product decision 2026-12-02), not being integrated
 - [ ] RapidAPI: permitted commercial gateway use, credential delegation, automated probes, caching, redistribution
 - [ ] Zyla: access, terms and auth pattern
 - [ ] Actual providers and entitlements for pilot customers

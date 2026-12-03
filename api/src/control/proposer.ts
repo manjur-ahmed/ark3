@@ -84,7 +84,9 @@ export async function proposeForGroup(db: Db, workspaceId: string, groupId: stri
        join endpoints e on e.id = gs.endpoint_id and e.workspace_id = $1 and e.removed_at is null
        join providers p on p.id = e.provider_id
        join connections c on c.id = e.connection_id
-      where gs.group_id = $2 and gs.enabled`,
+      where gs.group_id = $2 and gs.enabled
+      -- A stable order: candidates are proposed (and so prioritised) in the order their sources joined the group.
+      order by gs.created_at, e.created_at, e.id`,
     [workspaceId, groupId],
   );
   const catalog = await loadCatalog(db, workspaceId);

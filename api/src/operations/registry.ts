@@ -173,6 +173,8 @@ export function outputJsonSchema(op: OperationDefinition): Record<string, unknow
                 ? { type: 'string', format: 'uri' }
                 : { type: 'string' };
   for (const field of op.output) {
+    // Older contracts may nest a field under a list or scalar field; that can't be described, so it's left out.
+    if (nestedUnderField(field.path, op.output)) continue;
     const parts = field.path.split('.');
     let node = root;
     parts.forEach((part, i) => {
@@ -190,6 +192,11 @@ export function outputJsonSchema(op: OperationDefinition): Record<string, unknow
     });
   }
   return root;
+}
+
+/** Nested under another output field that isn't an object (e.g. "size_groups.sizes" when "size_groups" is a list). */
+export function nestedUnderField(path: string, all: Array<{ path: string }>): boolean {
+  return all.some((p) => p.path !== path && path.startsWith(`${p.path}.`));
 }
 
 export function inputJsonSchema(op: OperationDefinition): Record<string, unknown> {
@@ -241,6 +248,7 @@ export function validateCustomOperation(row: CustomOperationRow): string[] {
   for (const f of row.output ?? []) {
     if (!PATH_RE.test(f.path)) problems.push(`output "${f.path}" is not a valid path`);
     if (paths.has(f.path)) problems.push(`output "${f.path}" repeated`);
+    if (nestedUnderField(f.path, row.output)) problems.push(`output "${f.path}" is nested under another field`);
     paths.add(f.path);
     if (f.type === 'list') {
       if (!f.itemFields?.length || f.itemFields.length > 25) problems.push(`list "${f.path}" needs 1 to 25 item fields`);

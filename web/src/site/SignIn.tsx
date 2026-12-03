@@ -1,4 +1,5 @@
-import { ArrowLeft, Eye, EyeOff, Loader2 } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Eye, EyeOff, Loader2 } from 'lucide-react'
+import { CardInput, Logo, PaintedPanel, SplitCard } from '../components/SplitCard'
 import { useId, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from 'react'
 import { Link, Navigate } from 'react-router-dom'
 import { api, DASHBOARD_ENABLED } from '../lib/api'
@@ -75,6 +76,115 @@ function PrimaryButton({ pending, children }: { pending: boolean; children: Reac
 /* ------------------------------------------------------------------ */
 
 export function SignIn({ mode }: { mode: 'signin' | 'signup' }) {
+  // Registration is the first onboarding page, so it uses the onboarding card.
+  if (mode === 'signup' && DASHBOARD_ENABLED) return <Register />
+  return <SignInForm mode={mode} />
+}
+
+/* ------------------------------------------------------------------ */
+/* Register (onboarding step 1)                                         */
+/* ------------------------------------------------------------------ */
+
+function Register() {
+  const { me, refresh } = useSession()
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [show, setShow] = useState(false)
+  const [registered, setRegistered] = useState(false)
+  const action = useAction()
+
+  if (me) return <Navigate to={registered ? '/onboarding' : '/app'} replace />
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    const result = await action.run(() => api.post('/auth/signup', { email, password }))
+    if (!result) return
+    setRegistered(true)
+    await refresh()
+  }
+
+  return (
+    <SplitCard
+      left={
+        <>
+          <div className="flex items-center justify-between gap-4">
+            <Logo />
+            <Link to="/signin" className="text-sm text-ink-2 underline underline-offset-4 hover:text-ink">
+              Sign in
+            </Link>
+          </div>
+          <h1 className="font-display mt-10 text-3xl leading-tight sm:text-[2.5rem]">Create your workspace</h1>
+          <p className="mt-3 max-w-md leading-relaxed text-ink-2">
+            Route the data APIs you already pay for through one stable endpoint, using your own keys.
+          </p>
+          <form onSubmit={submit} className="mt-8 flex flex-1 flex-col">
+            <div className="space-y-5">
+              <CardInput
+                label="Email"
+                type="email"
+                autoComplete="email"
+                placeholder="you@company.com"
+                required
+                autoFocus
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+              <CardInput
+                label="Password"
+                type={show ? 'text' : 'password'}
+                autoComplete="new-password"
+                required
+                minLength={10}
+                hint="At least 10 characters."
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                trailing={
+                  <button type="button" onClick={() => setShow(!show)} className="rounded p-1.5 text-ink-3 hover:text-ink" aria-label={show ? 'Hide password' : 'Show password'}>
+                    {show ? <EyeOff className="size-[18px]" /> : <Eye className="size-[18px]" />}
+                  </button>
+                }
+              />
+            </div>
+            {action.error && (
+              <p role="alert" className="mt-5 rounded-lg border border-bad/40 bg-bad/5 px-3 py-2 text-sm text-bad">
+                {action.error}
+              </p>
+            )}
+            <div className="min-h-8 flex-1" />
+            <button
+              type="submit"
+              disabled={action.pending}
+              className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-lg bg-ink text-[15px] font-medium text-surface transition hover:bg-ink/85 disabled:opacity-60"
+            >
+              {action.pending && <Loader2 className="size-4 animate-spin" aria-hidden />}
+              Create workspace <ArrowRight className="size-4" aria-hidden />
+            </button>
+            <p className="mt-3 text-sm text-ink-3">Next, you’ll connect the marketplaces you already use.</p>
+          </form>
+        </>
+      }
+      right={
+        <PaintedPanel>
+          <p className="text-xs font-medium tracking-[0.18em] text-white/70 uppercase">Why ark3</p>
+          <p className="font-display mt-4 text-3xl leading-[1.15] sm:text-[2.1rem]">
+            The best API on a marketplace changes. Your code shouldn’t have to.
+          </p>
+          <ul className="mt-6 space-y-2.5 text-[15px] text-white/85">
+            <li>Your keys, your subscriptions. We only route.</li>
+            <li>One endpoint, with every provider behind it.</li>
+            <li>When one goes down, the next one answers.</li>
+          </ul>
+        </PaintedPanel>
+      }
+    />
+  )
+}
+
+/* ------------------------------------------------------------------ */
+/* Sign in (and the private-beta notice when the dashboard is off)      */
+/* ------------------------------------------------------------------ */
+
+function SignInForm({ mode }: { mode: 'signin' | 'signup' }) {
   const { me, refresh } = useSession()
   const [step, setStep] = useState<'email' | 'password'>('email')
   const [email, setEmail] = useState('')

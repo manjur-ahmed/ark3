@@ -1,485 +1,611 @@
-import { FlaskConical, Plus, RefreshCw, Settings2, SlidersHorizontal, Sparkles, Waypoints } from 'lucide-react'
+import { ChevronRight, FlaskConical, KeyRound, Plug, Plus, RefreshCw, Search, Settings, Settings2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { Badge, Button, Card, CopyButton, Empty, ErrorText, Field, Input, Loading, PageHeader, ReadinessBadge, Select, Tabs } from '../components/ui'
-import { api, type Connection, type GroupDetail as Detail, type Policy, type TraceRow } from '../lib/api'
+import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Dialog, DialogSections } from '../components/Dialog'
+import { Badge, Button, CopyButton, Empty, ErrorText, Field, Input, Loading, PageHeader, Select } from '../components/ui'
+import { api, type Connection, type GroupDetail as Detail, type Policy } from '../lib/api'
 import { TopbarActions, useCrumbs } from '../lib/chrome'
-import { formatMs, useAction, useApi } from '../lib/hooks'
-import { ProposalReview } from './ProposalReview'
+import { formatMs, timeAgo, useAction, useApi } from '../lib/hooks'
+import { AddApisDialog } from './AddApis'
+import { GroupBuildNotice, usePollWhile } from './BuildNotice'
+import { GroupKeys } from './GroupKeys'
 
-type Tab = 'overview' | 'sources' | 'functions' | 'settings'
+// A group: its functions (each with sources, stats and sample results, linking to the function's
+// page) and a settings dialog for limits, sampling, connected APIs, keys and the group itself.
+
+type Section = 'general' | 'sampling' | 'apis' | 'keys'
 
 export function GroupDetail() {
   const { id } = useParams<{ id: string }>()
-  const [params, setParams] = useSearchParams()
-  const tab = (params.get('tab') as Tab) ?? 'overview'
   const { data, error, loading, reload } = useApi<Detail>(`/control/groups/${id}`)
-
+  const [settings, setSettings] = useState<Section | null>(null)
+  const [adding, setAdding] = useState(false)
+  const [view, setView] = useState<ListView>({
+    q: '',
+    status: 'all',
+    shared: false,
+    sort: 'name',
+  })
   useCrumbs([{ label: 'Groups', to: '/app/groups' }, { label: data?.group.display_name ?? '…' }])
+  usePollWhile(data?.group.build_status === 'building', reload)
 
   if (loading && !data) return <Loading />
   if (error) return <ErrorText>{error}</ErrorText>
   if (!data) return null
-  const { group } = data
+  const { group, functions } = data
 
   return (
     <>
       <TopbarActions>
-        <ReadinessBadge value={data.health.readiness} />
-        <CopyButton text={group.base_url} label="Copy base URL" />
+        <CopyButton text={group.base_url} label="Copy endpoint" />
       </TopbarActions>
-      <PageHeader title={group.display_name} description={<code className="text-xs break-all text-ink-3">{group.base_url}</code>} />
-      <Tabs
-        value={tab}
-        onChange={(t) => setParams({ tab: t })}
-        items={[
-          { id: 'overview', label: 'Overview' },
-          { id: 'sources', label: `Sources (${data.sources.filter((s) => s.enabled).length})` },
-          { id: 'functions', label: `Functions (${data.functions.filter((f) => f.status === 'published').length})` },
-          { id: 'settings', label: 'Settings' },
-        ]}
+      <PageHeader
+        title={group.display_name}
+        description={<code className="text-xs break-all text-ink-3">{group.base_url}</code>}
+        actions={
+          <>
+            <Button onClick={() => setAdding(true)} disabled={group.build_status === 'building'}>
+              <Plus className="size-4" aria-hidden /> Add API
+            </Button>
+            <Button onClick={() => setSettings('general')} aria-label="Group settings">
+              <Settings className="size-4" aria-hidden /> Settings
+            </Button>
+          </>
+        }
       />
-      <div className="mt-6">
-        {tab === 'overview' && <Overview data={data} goTo={(t) => setParams({ tab: t })} />}
-        {tab === 'sources' && <Sources data={data} reload={reload} />}
-        {tab === 'functions' && <Functions data={data} reload={reload} />}
-        {tab === 'settings' && <Settings data={data} reload={reload} />}
-      </div>
+      <GroupBuildNotice status={group.build_status} error={group.build_error} notes={group.build_notes} functionCount={functions.length} />
+
+      {functions.length === 0 ? (
+        <Empty title="No functions yet">They’ll appear here once ark3 has built them from your APIs.</Empty>
+      ) : (
+        <>
+          <FunctionFilters view={view} setView={setView} />
+          {(() => {
+            const shown = applyView(functions, view)
+            return shown.length ? (
+              <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface">
+                {shown.map((f) => (
+                  <li key={f.id}>
+                    <FunctionRow groupId={group.id} fn={f} />
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <Empty title="No matching functions">
+                <button
+                  type="button"
+                  className="text-accent underline"
+                  onClick={() =>
+                    setView({
+                      q: '',
+                      status: 'all',
+                      shared: false,
+                      sort: view.sort,
+                    })
+                  }
+                >
+                  Clear the filters
+                </button>
+              </Empty>
+            )
+          })()}
+          <p className="mt-2 text-xs text-ink-3">
+            Showing {applyView(functions, view).length} of {functions.length} functions
+          </p>
+        </>
+      )}
+      <AddApisDialog groupId={group.id} open={adding} onClose={() => setAdding(false)} onStarted={() => void reload()} />
+
+      <Dialog open={settings !== null} onClose={() => setSettings(null)} title={`${group.display_name} settings`}>
+        {settings && <GroupSettings data={data} reload={reload} section={settings} setSection={setSettings} />}
+      </Dialog>
     </>
   )
 }
 
-const READINESS_WORDS: Record<string, string> = {
-  redundant: 'redundant',
-  single: 'served by a single provider',
-  untested: 'untested so far',
-  degraded: 'degraded',
-  unavailable: 'unavailable',
+/* ---------------------------------------------------------------- */
+/* Function list                                                      */
+/* ---------------------------------------------------------------- */
+
+type Fn = Detail['functions'][number]
+interface ListView {
+  q: string
+  status: 'all' | 'published' | 'draft'
+  shared: boolean
+  sort: 'name' | 'requests' | 'success' | 'recent'
 }
 
-function Overview({ data, goTo }: { data: Detail; goTo: (t: Tab) => void }) {
-  const published = data.functions.filter((f) => f.status === 'published')
-  const activeSources = data.sources.filter((s) => s.enabled)
-  const domains = new Set(activeSources.map((s) => s.failure_domain)).size
-  const atRisk = data.health.functions.filter((f) => f.redundancyWarning || f.readiness === 'degraded' || f.readiness === 'unavailable')
+const successRate = (f: Fn) => (f.requests_7d ? f.successes_7d / f.requests_7d : null)
 
+function applyView(fns: Fn[], v: ListView): Fn[] {
+  const q = v.q.trim().toLowerCase()
+  const shown = fns.filter(
+    (f) =>
+      (!q || f.slug.toLowerCase().includes(q) || f.title.toLowerCase().includes(q)) &&
+      (v.status === 'all' || (v.status === 'published' ? f.status === 'published' : f.status !== 'published')) &&
+      (!v.shared || f.provider_count >= 2),
+  )
+  const by: Record<ListView['sort'], (a: Fn, b: Fn) => number> = {
+    name: (a, b) => a.slug.localeCompare(b.slug),
+    requests: (a, b) => b.requests_7d - a.requests_7d,
+    // Lowest first, so the ones needing attention come up; no traffic goes last.
+    success: (a, b) => (successRate(a) ?? 2) - (successRate(b) ?? 2),
+    recent: (a, b) => (b.last_request_at ?? '').localeCompare(a.last_request_at ?? ''),
+  }
+  return [...shown].sort((a, b) => by[v.sort](a, b) || a.slug.localeCompare(b.slug))
+}
+
+function FunctionFilters({ view, setView }: { view: ListView; setView: (v: ListView) => void }) {
   return (
-    <div className="space-y-10">
-      {/* Lead summary */}
-      <div className="space-y-4">
-        <p className="text-xl leading-relaxed font-semibold text-balance">
-          {published.length === 0 ? (
-            <>
-              This group has {activeSources.length} source{activeSources.length === 1 ? '' : 's'} from {domains} independent provider{domains === 1 ? '' : 's'}, and no
-              published functions yet.
-            </>
-          ) : (
-            <>
-              Routing {published.length} function{published.length === 1 ? '' : 's'} across {domains} independent provider{domains === 1 ? '' : 's'}.{' '}
-              {atRisk.length === 0 ? 'Every function has a working fallback.' : `${atRisk.length} need${atRisk.length === 1 ? 's' : ''} attention:`}
-            </>
-          )}
-        </p>
-        {published.length > 0 && (
-          <ol className="list-decimal space-y-2 pl-6 text-ink-2">
-            {data.health.functions.map((f) => (
-              <li key={f.id}>
-                <Link to={`/app/groups/${data.group.id}/functions/${f.id}`} className="font-mono text-ink hover:text-accent">
-                  {f.slug}
-                </Link>{' '}
-                is {READINESS_WORDS[f.readiness] ?? f.readiness}, {f.usableFailureDomains} of {f.totalFailureDomains} providers usable
-                {f.issues.length > 0 && <span className="text-ink-3"> ({f.issues.map((i) => `${i.provider}: ${i.reason}`).join('; ')})</span>}
-              </li>
-            ))}
-          </ol>
-        )}
-        <div className={`rounded-r-lg border-l-2 bg-surface-2 px-4 py-3 font-mono text-[13px] leading-relaxed text-ink-2 ${atRisk.length ? 'border-warn' : 'border-accent'}`}>
-          {published.length === 0
-            ? 'Propose functions from this group’s sources, review the mappings and tests, then publish to get a stable URL.'
-            : atRisk.length
-              ? 'A function without two independent providers has no real fallback. Connect another subscription you already hold, or arrange one independently. ark3 never acquires one for you.'
-              : 'Requests fall back only between this group’s own approved sources, within the attempt and deadline budget in Settings.'}
-        </div>
+    <div className="mb-3 flex flex-wrap items-center gap-2">
+      <div className="relative min-w-0 flex-1 basis-56">
+        <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-3" aria-hidden />
+        <Input
+          aria-label="Filter functions"
+          placeholder="Filter functions"
+          value={view.q}
+          onChange={(e) => setView({ ...view, q: e.target.value })}
+          className="pl-9"
+        />
       </div>
-
-      {/* Actions */}
-      <div className="flex flex-wrap gap-2">
-        <Button onClick={() => goTo('sources')}>
-          <Plus className="size-4" aria-hidden /> Add a source
-        </Button>
-        <Button onClick={() => goTo('functions')}>
-          <Sparkles className="size-4" aria-hidden /> Propose functions
-        </Button>
-        {published[0] && (
-          <Link
-            to={`/app/groups/${data.group.id}/functions/${published[0].id}`}
-            className="inline-flex min-h-9 items-center gap-2 rounded-md border border-line bg-surface px-3 text-sm font-medium hover:bg-surface-2"
-          >
-            <FlaskConical className="size-4" aria-hidden /> Test a function
-          </Link>
-        )}
-        <Button onClick={() => goTo('settings')}>
-          <SlidersHorizontal className="size-4" aria-hidden /> Routing policy
-        </Button>
+      <div className="w-36 shrink-0">
+        <Select aria-label="Status" value={view.status} onChange={(e) => setView({ ...view, status: e.target.value as ListView['status'] })}>
+          <option value="all">All statuses</option>
+          <option value="published">Published</option>
+          <option value="draft">Drafts</option>
+        </Select>
       </div>
-
-      <hr className="border-line" />
-      <Activity data={data} />
+      <label className="flex shrink-0 items-center gap-2 rounded-md border border-line px-3 py-2 text-sm whitespace-nowrap text-ink-2">
+        <input
+          type="checkbox"
+          className="size-4 accent-[var(--accent)]"
+          checked={view.shared}
+          onChange={(e) => setView({ ...view, shared: e.target.checked })}
+        />
+        Shared only
+      </label>
+      <div className="w-56 shrink-0">
+        <Select aria-label="Sort by" value={view.sort} onChange={(e) => setView({ ...view, sort: e.target.value as ListView['sort'] })}>
+          <option value="name">Sort: Name</option>
+          <option value="requests">Sort: Most requests</option>
+          <option value="success">Sort: Lowest success rate</option>
+          <option value="recent">Sort: Recently called</option>
+        </Select>
+      </div>
     </div>
   )
 }
 
-interface AuditEvent {
-  action: string
-  target: string | null
-  detail: Record<string, unknown>
-  created_at: string
-  actor: string | null
-}
-
-const ACTION_TEXT: Record<string, string> = {
-  'group.created': 'Group created',
-  'group.updated': 'Group settings updated',
-  'group.source_added': 'Source added',
-  'group.source_removed': 'Source removed',
-  'function.drafted': 'Function drafted from sources',
-  'function.published': 'Function published',
-  'function.updated': 'Function settings updated',
-  'function.rolled_back': 'Function rolled back',
-  'function.unpublished': 'Function unpublished',
-}
-
-function Activity({ data }: { data: Detail }) {
-  const [filter, setFilter] = useState<'highlights' | 'all'>('highlights')
-  const targets = [data.group.id, ...data.functions.map((f) => f.id)].join(',')
-  const audit = useApi<{ events: AuditEvent[] }>(`/control/audit?targets=${targets}`)
-  const requests = useApi<{ requests: TraceRow[] }>(`/control/requests?groupId=${data.group.id}&limit=50`)
-
-  type Item = { at: string; kind: 'audit' | 'request'; node: React.ReactNode; tone: 'accent' | 'good' | 'warn' | 'bad' | 'neutral' }
-  const items: Item[] = [
-    ...(audit.data?.events ?? []).map((e) => ({
-      at: e.created_at,
-      kind: 'audit' as const,
-      tone: (e.action.includes('removed') || e.action.includes('unpublished') ? 'warn' : 'accent') as Item['tone'],
-      node: (
-        <>
-          <p className="font-medium">{ACTION_TEXT[e.action] ?? e.action}</p>
-          {e.actor && <p className="text-xs text-ink-3">by {e.actor}</p>}
-        </>
-      ),
-    })),
-    ...(requests.data?.requests ?? [])
-      .filter((r) => filter === 'all' || r.recovered || r.outcome === 'error')
-      .map((r) => ({
-        at: r.created_at,
-        kind: 'request' as const,
-        tone: (r.outcome === 'error' ? 'bad' : r.recovered ? 'warn' : 'good') as Item['tone'],
-        node: (
-          <>
-            <p className="font-medium">
-              <code className="text-[13px]">{r.function_slug}</code>{' '}
-              {r.outcome === 'error' ? `failed: ${r.error_code}` : r.recovered ? `recovered via ${r.served_by}` : `served by ${r.served_by}`}
-            </p>
-            <p className="text-xs text-ink-3">
-              {r.attempt_count} attempt{r.attempt_count === 1 ? '' : 's'} · {formatMs(r.duration_ms)} · <code>{r.request_id}</code>
-            </p>
-          </>
-        ),
-      })),
-  ].sort((a, b) => b.at.localeCompare(a.at))
-
-  const byDay = new Map<string, Item[]>()
-  for (const it of items) {
-    const day = new Date(it.at).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
-    byDay.set(day, [...(byDay.get(day) ?? []), it])
-  }
-  const dot = { accent: 'bg-accent-soft text-accent', good: 'bg-good/15 text-good', warn: 'bg-warn/15 text-warn', bad: 'bg-bad/15 text-bad', neutral: 'bg-surface-2 text-ink-3' }
-
+function FunctionRow({ groupId, fn: f }: { groupId: string; fn: Detail['functions'][number] }) {
+  const rate = f.requests_7d ? f.successes_7d / f.requests_7d : null
   return (
-    <section>
-      <div className="mb-6 flex flex-wrap items-center gap-2">
-        <h2 className="mr-auto font-semibold">Activity</h2>
-        <div className="w-40">
-        <Select aria-label="Activity filter" value={filter} onChange={(e) => setFilter(e.target.value as typeof filter)} className="py-1.5">
-          <option value="highlights">Highlights</option>
-          <option value="all">Everything</option>
-        </Select>
-        </div>
-        <Button
-          onClick={() => {
-            void audit.reload()
-            void requests.reload()
-          }}
-        >
-          <RefreshCw className="size-4" aria-hidden /> Refresh
-        </Button>
+    <Link to={`/app/groups/${groupId}/functions/${f.id}`} className="group flex items-center gap-4 px-4 py-3.5 transition hover:bg-surface-2">
+      <div className="min-w-0 flex-1">
+        <p className="flex flex-wrap items-center gap-2">
+          <code className="font-mono text-[15px] font-medium">{f.slug}</code>
+          {f.status !== 'published' && <Badge>{f.status}</Badge>}
+          {f.provider_count >= 2 && <Badge tone="good">shared</Badge>}
+        </p>
+        <p className="mt-0.5 truncate text-sm text-ink-2">
+          {f.title}
+          {f.inputs.length > 0 && <span className="text-ink-3"> · takes {f.inputs.join(', ')}</span>}
+        </p>
       </div>
-      {audit.loading && !audit.data ? (
-        <Loading />
-      ) : items.length === 0 ? (
-        <p className="text-sm text-ink-3">Nothing to show yet.</p>
-      ) : (
-        <div className="space-y-8">
-          {[...byDay.entries()].map(([day, list]) => (
-            <div key={day}>
-              <p className="mb-4 text-sm text-ink-3">{day}</p>
-              <ol className="relative space-y-5 before:absolute before:top-2 before:bottom-2 before:left-[5.1rem] before:w-px before:bg-line">
-                {list.map((it, i) => (
-                  <li key={i} className="relative grid grid-cols-[3.5rem_1.75rem_1fr] items-start gap-3 text-sm">
-                    <time className="pt-0.5 text-right text-ink-3 tabular-nums">
-                      {new Date(it.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
-                    </time>
-                    <span className={`relative z-10 grid size-7 place-items-center rounded-md ${dot[it.tone]}`} aria-hidden>
-                      {it.kind === 'audit' ? <Settings2 className="size-3.5" /> : <Waypoints className="size-3.5" />}
-                    </span>
-                    <div className="min-w-0 pt-0.5">{it.node}</div>
-                  </li>
-                ))}
-              </ol>
-            </div>
-          ))}
-        </div>
-      )}
-      <p className="mt-8 text-xs text-ink-3">
-        Successful first-try requests are hidden in Highlights. The full request log with attempt details is under each function’s Requests tab.
-      </p>
-    </section>
+      <dl className="hidden shrink-0 grid-cols-4 gap-6 text-right text-sm md:grid">
+        <Metric label="Sources" value={String(f.provider_count)} />
+        <Metric label="Requests (7d)" value={f.requests_7d.toLocaleString()} />
+        <Metric label="Success" value={rate === null ? '—' : `${Math.round(rate * 100)}%`} tone={rate !== null && rate < 0.95 ? 'warn' : undefined} />
+        <Metric label="Median" value={formatMs(f.p50_ms_7d)} />
+      </dl>
+      <div className="hidden w-28 shrink-0 text-right text-xs lg:block">
+        {f.samples_run ? (
+          <span className={f.samples_passed === f.samples_run ? 'text-good' : 'text-warn'}>
+            {f.samples_passed}/{f.samples_run} sources sampled OK
+          </span>
+        ) : (
+          <span className="text-ink-3">Not sampled</span>
+        )}
+        <span className="block text-ink-3">{f.last_request_at ? `Last call ${timeAgo(f.last_request_at)}` : 'No calls yet'}</span>
+      </div>
+      <ChevronRight className="size-4 shrink-0 text-ink-3 transition group-hover:translate-x-0.5 group-hover:text-ink" aria-hidden />
+    </Link>
   )
 }
 
-function Sources({ data, reload }: { data: Detail; reload: () => Promise<void> }) {
-  const conns = useApi<{ connections: Connection[] }>('/control/connections')
-  const [adding, setAdding] = useState('')
-  const action = useAction()
-  const active = data.sources.filter((s) => s.enabled)
-  const inGroup = new Set(active.map((s) => s.endpoint_id))
-  const available = (conns.data?.connections ?? []).flatMap((c) => c.endpoints.filter((e) => !inGroup.has(e.id)).map((e) => ({ ...e, conn: c.label })))
+function Metric({ label, value, tone }: { label: string; value: string; tone?: 'warn' }) {
+  return (
+    <div>
+      <dt className="text-xs text-ink-3">{label}</dt>
+      <dd className={`font-medium tabular-nums ${tone === 'warn' ? 'text-warn' : ''}`}>{value}</dd>
+    </div>
+  )
+}
+
+/* ---------------------------------------------------------------- */
+/* Settings dialog                                                    */
+/* ---------------------------------------------------------------- */
+
+function GroupSettings({
+  data,
+  reload,
+  section,
+  setSection,
+}: {
+  data: Detail
+  reload: () => Promise<void>
+  section: Section
+  setSection: (s: Section) => void
+}) {
+  return (
+    <DialogSections
+      value={section}
+      onChange={setSection}
+      items={[
+        {
+          id: 'general',
+          label: 'General',
+          icon: <Settings2 className="size-4" aria-hidden />,
+        },
+        {
+          id: 'sampling',
+          label: 'Sampling',
+          icon: <FlaskConical className="size-4" aria-hidden />,
+        },
+        {
+          id: 'apis',
+          label: 'APIs',
+          icon: <Plug className="size-4" aria-hidden />,
+        },
+        {
+          id: 'keys',
+          label: 'API keys',
+          icon: <KeyRound className="size-4" aria-hidden />,
+        },
+      ]}
+    >
+      {section === 'sampling' && <SamplingSection data={data} reload={reload} />}
+      {section === 'apis' && <ApisSection data={data} reload={reload} />}
+      {section === 'keys' && <GroupKeys groupId={data.group.id} groupName={data.group.display_name} />}
+      {section === 'general' && <GeneralSection data={data} reload={reload} />}
+    </DialogSections>
+  )
+}
+
+function SectionHeader({ title, children }: { title: string; children?: React.ReactNode }) {
+  return (
+    <div className="mb-5">
+      <h3 className="text-lg font-semibold">{title}</h3>
+      {children && <p className="mt-1 text-sm text-ink-2">{children}</p>}
+    </div>
+  )
+}
+
+function SaveRow({ action, saved, onSave }: { action: ReturnType<typeof useAction>; saved: boolean; onSave: () => void }) {
+  return (
+    <div className="mt-6 flex items-center gap-3">
+      <Button variant="primary" pending={action.pending} onClick={onSave}>
+        Save
+      </Button>
+      {saved && <span className="text-sm text-good">Saved</span>}
+      <ErrorText>{action.error}</ErrorText>
+    </div>
+  )
+}
+
+const INTERVALS: Array<[number, string]> = [
+  [1440, 'Once a day'],
+  [2880, 'Every 2 days'],
+  [4320, 'Every 3 days'],
+  [10080, 'Once a week'],
+]
+
+function SamplingSection({ data, reload }: { data: Detail; reload: () => Promise<void> }) {
+  const g = data.group
+  const save = useAction()
+  // Shown straight away; put back if saving fails.
+  const [enabled, setEnabled] = useState(g.sampling_enabled)
+  const [all, setAll] = useState(g.sampling_all_functions)
+  const [interval, setIntervalMinutes] = useState(g.sampling_interval_minutes)
+  // Default: one function per API per interval. "Every function": each API behind each published function.
+  // Only published functions are sampled.
+  const published = data.functions.filter((f) => f.status === 'published')
+  const apiCount = new Set(published.flatMap((f) => f.suppliers)).size
+  const everyFunction = published.reduce((n, f) => n + f.candidate_count, 0)
+  const perWeek = Math.round(((all ? everyFunction : apiCount) * 10080) / interval)
+  const set = (patch: { samplingEnabled?: boolean; samplingAllFunctions?: boolean; samplingIntervalMinutes?: number }) => {
+    if (patch.samplingEnabled !== undefined) setEnabled(patch.samplingEnabled)
+    if (patch.samplingAllFunctions !== undefined) setAll(patch.samplingAllFunctions)
+    if (patch.samplingIntervalMinutes !== undefined) setIntervalMinutes(patch.samplingIntervalMinutes)
+    void save.run(async () => {
+      try {
+        await api.patch(`/control/groups/${g.id}`, patch)
+      } catch (e) {
+        setEnabled(g.sampling_enabled)
+        setAll(g.sampling_all_functions)
+        setIntervalMinutes(g.sampling_interval_minutes)
+        throw e
+      }
+      await reload()
+    })
+  }
 
   return (
-    <div className="space-y-4">
-      <p className="text-sm text-ink-2">
-        Removing a source stops new dispatches to it from this group immediately. Adding one doesn’t change published functions until you review and
-        publish a new proposal.
-      </p>
-      <ErrorText>{action.error}</ErrorText>
-      {active.length === 0 ? (
-        <Empty title="No sources" />
+    <>
+      <SectionHeader title="Sampling">ark3 test-calls your APIs with an example input, so you know a backup works before you need it.</SectionHeader>
+      <div className="divide-y divide-line rounded-lg border border-line">
+        <label className="flex items-center justify-between gap-4 px-4 py-3">
+          <span>
+            <span className="block text-sm font-medium">Sample test my APIs</span>
+            <span className="block text-xs text-ink-3">One function per API each time. Results show on each function’s page.</span>
+          </span>
+          <input
+            type="checkbox"
+            role="switch"
+            className="size-5 accent-[var(--accent)]"
+            checked={enabled}
+            onChange={(e) => set({ samplingEnabled: e.target.checked })}
+          />
+        </label>
+        <label className={`flex items-center justify-between gap-4 px-4 py-3 ${enabled ? '' : 'opacity-50'}`}>
+          <span>
+            <span className="block text-sm font-medium">Sample every function on every API</span>
+            <span className="block text-xs text-ink-3">More thorough, but uses more of your API quota.</span>
+          </span>
+          <input
+            type="checkbox"
+            role="switch"
+            className="size-5 accent-[var(--accent)]"
+            checked={all}
+            disabled={!enabled}
+            onChange={(e) => set({ samplingAllFunctions: e.target.checked })}
+          />
+        </label>
+      </div>
+      <div className="mt-4 max-w-xs">
+        <Field label="How often">
+          <Select value={interval} disabled={!enabled} onChange={(e) => set({ samplingIntervalMinutes: Number(e.target.value) })}>
+            {INTERVALS.map(([m, label]) => (
+              <option key={m} value={m}>
+                {label}
+              </option>
+            ))}
+          </Select>
+        </Field>
+      </div>
+      {enabled && (
+        <p className="mt-4 rounded-lg bg-surface-2 px-3 py-2.5 text-sm text-ink-2">
+          {published.length ? (
+            <>
+              Each sample is a real call on your own plan, so that’s about{' '}
+              <strong className="text-ink">{perWeek.toLocaleString()} calls a week</strong>.
+            </>
+          ) : (
+            'Only published functions are sampled, so nothing is sampled yet.'
+          )}
+        </p>
+      )}
+      <ErrorText>{save.error}</ErrorText>
+    </>
+  )
+}
+
+function ApisSection({ data, reload }: { data: Detail; reload: () => Promise<void> }) {
+  const conns = useApi<{ connections: Connection[] }>('/control/connections')
+  const action = useAction()
+  const [built, setBuilt] = useState(false)
+  const [adding, setAdding] = useState(false)
+  const [confirmRebuild, setConfirmRebuild] = useState(false)
+  const imported = (conns.data?.connections ?? []).flatMap((c) =>
+    c.endpoints.map((e) => ({
+      ...e,
+      marketplace: c.platform?.label ?? c.marketplace,
+    })),
+  )
+  const apis = [...new Set(imported.map((e) => e.supplier))].sort().map((supplier) => {
+    const endpoints = imported.filter((e) => e.supplier === supplier)
+    const inGroup = data.sources.filter((s) => s.supplier === supplier && s.enabled)
+    return {
+      supplier,
+      marketplace: endpoints[0]?.marketplace ?? '',
+      endpoints,
+      inGroup,
+    }
+  })
+
+  const toggle = (a: (typeof apis)[number]) =>
+    void action.run(async () => {
+      if (a.inGroup.length) {
+        if (!window.confirm(`Disconnect ${a.supplier}? ark3 stops sending this group’s requests to it straight away.`)) return
+        for (const s of a.inGroup) await api.del(`/control/groups/${data.group.id}/sources/${s.id}`)
+      } else {
+        for (const e of a.endpoints)
+          await api.post(`/control/groups/${data.group.id}/sources`, {
+            endpointId: e.id,
+          })
+        setBuilt(false)
+      }
+      await reload()
+    })
+
+  return (
+    <>
+      <SectionHeader title="APIs">The APIs this group can send requests to. Disconnecting one takes effect on the next request.</SectionHeader>
+      {conns.loading && !conns.data ? (
+        <Loading />
       ) : (
-        <ul className="divide-y divide-line rounded-lg border border-line bg-surface">
-          {active.map((s) => (
-            <li key={s.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
-              <div className="min-w-0 flex-1 basis-60">
-                <p className="font-medium">{s.name}</p>
-                <p className="truncate text-xs text-ink-3">
-                  {s.supplier} · failure domain <code>{s.failure_domain}</code> · via {s.connection_label}
+        <ul className="divide-y divide-line rounded-lg border border-line">
+          {apis.map((a) => (
+            <li key={a.supplier} className="flex items-center gap-3 px-4 py-3">
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium">{a.supplier}</p>
+                <p className="text-xs text-ink-3">
+                  {a.marketplace} · {a.endpoints.length} endpoint
+                  {a.endpoints.length === 1 ? '' : 's'}
                 </p>
               </div>
-              {s.connection_status !== 'active' && <Badge tone={s.connection_status === 'invalid' ? 'bad' : 'neutral'}>connection {s.connection_status}</Badge>}
-              <Button
-                variant="danger"
-                pending={action.pending}
-                onClick={() =>
-                  action.run(async () => {
-                    await api.del(`/control/groups/${data.group.id}/sources/${s.id}`)
-                    await reload()
-                  })
-                }
-              >
-                Remove
+              <Badge tone={a.inGroup.length ? 'good' : 'neutral'}>{a.inGroup.length ? 'connected' : 'not connected'}</Badge>
+              <Button variant={a.inGroup.length ? 'danger' : 'secondary'} disabled={action.pending} onClick={() => toggle(a)}>
+                {a.inGroup.length ? 'Disconnect' : 'Connect'}
               </Button>
             </li>
           ))}
         </ul>
       )}
-      <Card title="Add a source">
-        {available.length === 0 ? (
-          <p className="text-sm text-ink-3">
-            Every imported API is already in this group. Import more in <Link className="text-accent underline" to="/app/platforms">Connected platforms</Link>.
+      <div className="mt-5 flex flex-wrap items-center gap-3">
+        <Button variant="primary" onClick={() => setAdding(true)} disabled={data.group.build_status === 'building'}>
+          <Plus className="size-4" aria-hidden /> Add new APIs
+        </Button>
+        <Button pending={action.pending} disabled={data.group.build_status === 'building'} onClick={() => setConfirmRebuild(true)}>
+          <RefreshCw className="size-4" aria-hidden /> Rebuild functions
+        </Button>
+      </div>
+      <p className="mt-2 text-xs text-ink-3">
+        {data.group.build_status === 'building'
+          ? 'Building now. New functions appear on the group page as they’re built.'
+          : built
+            ? 'Started. New functions appear on the group page as they’re built.'
+            : 'Rebuilding keeps your existing functions and adds any new ones from connected APIs.'}
+      </p>
+      <AddApisDialog groupId={data.group.id} open={adding} onClose={() => setAdding(false)} onStarted={() => void reload()} />
+      <Dialog open={confirmRebuild} onClose={() => setConfirmRebuild(false)} title="Rebuild functions?" size="sm">
+        <div className="space-y-4 p-5 text-sm text-ink-2">
+          <p>
+            ark3 looks through the APIs connected to this group for endpoints that no function uses yet, and builds functions from them in the
+            background. It reads their docs only, so no calls are made to your APIs. It takes a few minutes.
           </p>
-        ) : (
-          <div className="flex flex-wrap gap-2">
-            <Select value={adding} onChange={(e) => setAdding(e.target.value)} className="max-w-md" aria-label="Imported API">
-              <option value="">Choose an imported API…</option>
-              {available.map((e) => (
-                <option key={e.id} value={e.id}>
-                  {e.name} ({e.conn})
-                </option>
-              ))}
-            </Select>
+          <div>
+            <p className="font-medium text-ink">What stays the same</p>
+            <ul className="mt-1 list-disc space-y-0.5 pl-5">
+              <li>Your existing functions: their names, inputs, outputs and sources.</li>
+              <li>Your endpoint, API keys and the code in your app.</li>
+              <li>Published functions keep serving requests throughout.</li>
+            </ul>
+          </div>
+          <div>
+            <p className="font-medium text-ink">What can change</p>
+            <ul className="mt-1 list-disc space-y-0.5 pl-5">
+              <li>New functions may be added, as drafts until you publish them.</li>
+              <li>
+                An existing function may gain a new source from a newly connected API. It starts switched off until you publish that function again.
+              </li>
+            </ul>
+          </div>
+          <div className="flex justify-end gap-2 pt-1">
+            <Button variant="ghost" onClick={() => setConfirmRebuild(false)}>
+              Cancel
+            </Button>
             <Button
               variant="primary"
-              disabled={!adding}
               pending={action.pending}
               onClick={() =>
-                action.run(async () => {
-                  await api.post(`/control/groups/${data.group.id}/sources`, { endpointId: adding })
-                  setAdding('')
+                void action.run(async () => {
+                  await api.post('/control/quickstart/build', {
+                    groupId: data.group.id,
+                  })
+                  setBuilt(true)
+                  setConfirmRebuild(false)
                   await reload()
                 })
               }
             >
-              Add
+              Rebuild functions
             </Button>
           </div>
-        )}
-      </Card>
-    </div>
+        </div>
+      </Dialog>
+      <ErrorText>{action.error}</ErrorText>
+    </>
   )
 }
 
-function Functions({ data, reload }: { data: Detail; reload: () => Promise<void> }) {
-  const [proposing, setProposing] = useState(false)
-  const published = data.functions.filter((f) => f.status === 'published')
-  return (
-    <div className="space-y-4">
-      {data.functions.length > 0 && (
-        <ul className="divide-y divide-line rounded-lg border border-line bg-surface">
-          {data.functions.map((f) => (
-            <li key={f.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
-              <Link to={`/app/groups/${data.group.id}/functions/${f.id}`} className="min-w-0 flex-1 basis-60 hover:underline">
-                <code className="font-medium">{f.slug}</code>
-                <span className="ml-2 text-xs text-ink-3">
-                  {f.operation} v{f.operation_version}
-                </span>
-              </Link>
-              <span className="text-sm text-ink-2">{f.candidate_count} candidates</span>
-              <span className="text-xs text-ink-3">config v{f.config_version}</span>
-              <Badge tone={f.status === 'published' ? 'good' : 'neutral'}>{f.status}</Badge>
-            </li>
-          ))}
-        </ul>
-      )}
-      {proposing ? (
-        <ProposalReview
-          groupId={data.group.id}
-          publishedSlugs={published.map((f) => f.slug)}
-          onPublished={async () => {
-            setProposing(false)
-            await reload()
-          }}
-        />
-      ) : (
-        <Button variant="primary" onClick={() => setProposing(true)}>
-          Propose functions from sources
-        </Button>
-      )}
-    </div>
-  )
-}
+/** Reliability always ranks first; this only decides between APIs that are equally reliable. */
+const PREFERENCES: Array<[Policy['mode'], string, string]> = [
+  ['speed', 'Speed', 'Of the most reliable APIs, ark3 tries the fastest first.'],
+  ['cost', 'Cost', 'Of the most reliable APIs, ark3 tries the cheapest first.'],
+]
 
-function Settings({ data, reload }: { data: Detail; reload: () => Promise<void> }) {
+function GeneralSection({ data, reload }: { data: Detail; reload: () => Promise<void> }) {
   const navigate = useNavigate()
   const [name, setName] = useState(data.group.display_name)
-  const [policy, setPolicy] = useState<Policy>(data.group.policy)
+  // Older modes (balanced, reliability, fixed order) show as Speed until saved.
+  const [mode, setMode] = useState<Policy['mode']>(data.group.policy.mode === 'cost' ? 'cost' : 'speed')
+  const [confirming, setConfirming] = useState(false)
   const save = useAction()
   const remove = useAction()
   const [saved, setSaved] = useState(false)
-  useEffect(() => setSaved(false), [name, policy])
-  const num = (k: keyof Policy) => (e: React.ChangeEvent<HTMLInputElement>) => setPolicy({ ...policy, [k]: Number(e.target.value) })
-  const money = (k: 'maxCostMicrosPerRequest' | 'monthlyBudgetMicros') => (e: React.ChangeEvent<HTMLInputElement>) =>
-    setPolicy({ ...policy, [k]: e.target.value === '' ? null : Math.round(Number(e.target.value) * 1_000_000) })
-
+  useEffect(() => setSaved(false), [name, mode])
   return (
-    <div className="space-y-6">
-      <Card title="General">
-        <div className="grid max-w-2xl gap-4 sm:grid-cols-2">
-          <Field label="Display name">
-            <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} />
-          </Field>
-          <Field label="URL slug" hint="Published URLs stay stable. Slug changes need an alias/migration flow, which isn’t available yet.">
-            <Input value={data.group.slug} readOnly disabled />
-          </Field>
+    <>
+      <SectionHeader title="General" />
+      <div className="max-w-sm space-y-4">
+        <Field label="Group name" hint="Only changes the name shown here. Your endpoint URL stays the same.">
+          <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} />
+        </Field>
+        <div>
+          <p className="text-sm font-medium">Choosing APIs</p>
+          <p className="mt-1 text-sm text-ink-2">
+            ark3 always tries the most reliable APIs first: the ones that return complete, valid responses most often. Then:
+          </p>
+          <div className="mt-3 grid grid-cols-2 gap-2" role="radiogroup" aria-label="Then prefer">
+            {PREFERENCES.map(([m, label]) => (
+              <button
+                key={m}
+                type="button"
+                role="radio"
+                aria-checked={mode === m}
+                onClick={() => setMode(m)}
+                className={`rounded-lg border px-3 py-2.5 text-left text-sm transition ${mode === m ? 'border-accent bg-accent-soft font-medium text-ink' : 'border-line text-ink-2 hover:border-ink-3'}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <p className="mt-2 text-xs text-ink-3">{PREFERENCES.find(([m]) => m === mode)?.[2]}</p>
         </div>
-      </Card>
-      <Card title="Routing policy">
-        <p className="mb-4 text-sm text-ink-2">The default for every function in this group. Functions can override it in their own settings.</p>
-        <div className="grid max-w-3xl gap-4 sm:grid-cols-3">
-          <Field label="Mode">
-            <Select value={policy.mode} onChange={(e) => setPolicy({ ...policy, mode: e.target.value as Policy['mode'] })}>
-              <option value="balanced">Balanced</option>
-              <option value="reliability">Reliability</option>
-              <option value="speed">Speed</option>
-              <option value="cost">Cost</option>
-              <option value="priority">Priority (pinned order)</option>
-            </Select>
-          </Field>
-          <Field label="Max attempts">
-            <Input type="number" min={1} max={5} value={policy.maxAttempts} onChange={num('maxAttempts')} />
-          </Field>
-          <Field label="Overall deadline (ms)">
-            <Input type="number" min={500} max={30000} step={100} value={policy.deadlineMs} onChange={num('deadlineMs')} />
-          </Field>
-          <Field label="Per-attempt timeout (ms)">
-            <Input type="number" min={200} max={15000} step={100} value={policy.attemptTimeoutMs} onChange={num('attemptTimeoutMs')} />
-          </Field>
-          <Field label="Latency target (ms)">
-            <Input type="number" min={50} max={30000} step={50} value={policy.latencyTargetMs} onChange={num('latencyTargetMs')} />
-          </Field>
-          {policy.mode === 'priority' && (
-            <label className="flex items-center gap-2 self-end pb-2 text-sm">
-              <input type="checkbox" className="size-4" checked={policy.priorityFallback} onChange={(e) => setPolicy({ ...policy, priorityFallback: e.target.checked })} />
-              Fall back past the first source
-            </label>
-          )}
-        </div>
-      </Card>
-      <Card title="Budgets">
-        <p className="mb-4 text-sm text-ink-2">
-          Hard caps on estimated upstream spend. When a cap is set, sources with unknown cost are excluded rather than risked. Every attempt counts,
-          including failed ones.
-        </p>
-        <div className="grid max-w-2xl gap-4 sm:grid-cols-2">
-          <Field label="Max per request (USD)" hint="Blank for no cap.">
-            <Input type="number" min={0} step="0.0001" value={policy.maxCostMicrosPerRequest === null ? '' : policy.maxCostMicrosPerRequest / 1_000_000} onChange={money('maxCostMicrosPerRequest')} />
-          </Field>
-          <Field label="Monthly budget (USD)" hint="Reserved atomically before each attempt.">
-            <Input type="number" min={0} step="0.01" value={policy.monthlyBudgetMicros === null ? '' : policy.monthlyBudgetMicros / 1_000_000} onChange={money('monthlyBudgetMicros')} />
-          </Field>
-        </div>
-        <label className="mt-4 flex items-center gap-2 text-sm">
-          <input type="checkbox" className="size-4" checked={policy.hideProvider} onChange={(e) => setPolicy({ ...policy, hideProvider: e.target.checked })} />
-          Hide the provider name in response metadata (traces keep it)
-        </label>
-      </Card>
-      <Card title="Key scope">
-        <p className="text-sm text-ink-2">
-          Keys can be limited to specific groups in <Link className="text-accent underline" to="/app/account">Gateway keys</Link>. A key scoped elsewhere gets 403 here, before any upstream call.
-        </p>
-      </Card>
-      <ErrorText>{save.error}</ErrorText>
-      <div className="flex flex-wrap items-center gap-3">
-        <Button
-          variant="primary"
-          pending={save.pending}
-          onClick={() =>
-            save.run(async () => {
-              await api.patch(`/control/groups/${data.group.id}`, { displayName: name, policy })
-              await reload()
-              setSaved(true)
-            })
-          }
-        >
-          Save settings
-        </Button>
-        {saved && <span className="text-sm text-good">Saved</span>}
       </div>
-      <Card title="Delete group">
-        <p className="mb-3 text-sm text-ink-2">Its URL stops working immediately and the slug becomes free. Connected platforms and imported APIs are not affected.</p>
-        <ErrorText>{remove.error}</ErrorText>
-        <Button
-          variant="danger"
-          pending={remove.pending}
-          onClick={() => {
-            if (!window.confirm(`Delete “${data.group.display_name}”? Calls to ${data.group.base_url} will fail.`)) return
-            void remove.run(async () => {
-              await api.del(`/control/groups/${data.group.id}`)
-              navigate('/app/groups')
+      <SaveRow
+        action={save}
+        saved={saved}
+        onSave={() =>
+          void save.run(async () => {
+            await api.patch(`/control/groups/${data.group.id}`, {
+              displayName: name,
+              policy: { ...data.group.policy, mode },
             })
-          }}
-        >
-          Delete group
-        </Button>
-      </Card>
-    </div>
+            await reload()
+            setSaved(true)
+          })
+        }
+      />
+      <button type="button" onClick={() => setConfirming(true)} className="mt-8 text-sm font-medium text-bad hover:underline">
+        Delete this group
+      </button>
+      <Dialog open={confirming} onClose={() => setConfirming(false)} title="Delete this group?" size="sm">
+        <div className="p-5">
+          <p className="text-sm text-ink-2">
+            <strong className="text-ink">{data.group.display_name}</strong>’s endpoint stops working immediately, so apps calling it will start
+            getting errors. Your connected platforms and keys aren’t affected.
+          </p>
+          <ErrorText>{remove.error}</ErrorText>
+          <div className="mt-5 flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setConfirming(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              pending={remove.pending}
+              onClick={() =>
+                void remove.run(async () => {
+                  await api.del(`/control/groups/${data.group.id}`)
+                  navigate('/app/groups')
+                })
+              }
+            >
+              Delete group
+            </Button>
+          </div>
+        </div>
+      </Dialog>
+    </>
   )
 }

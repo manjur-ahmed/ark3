@@ -4,6 +4,7 @@ import { ApiError, badRequest, conflict, notFound } from '../common/http-error';
 import { loadConfig } from '../config';
 import { GatewayCore } from '../core/gateway-core';
 import { Db } from '../db/db';
+import { loadCatalog } from '../operations/registry';
 import { DEFAULT_POLICY, parsePolicy } from '../routing/policy';
 import { audit, CurrentSession, parse, SessionGuard } from './session';
 import type { Session } from './session';
@@ -24,12 +25,20 @@ const CreateGroup = z.object({
   displayName: z.string().trim().min(1).max(80),
   slug: z.string().max(64).regex(SLUG, 'lowercase letters, digits and single hyphens only').optional(),
   endpointIds: z.array(z.string().uuid()).max(50).default([]),
+  /** An unbound key (groups: []) to scope to this group as it's created. */
+  keyId: z.string().uuid().optional(),
 });
 
 const UpdateGroup = z.object({
   displayName: z.string().trim().min(1).max(80).optional(),
   slug: z.string().optional(),
   policy: z.any().optional(),
+  /** Sample testing: periodic real calls to every API behind each published function (uses the customer's quota). */
+  samplingEnabled: z.boolean().optional(),
+  /** Once a day, every 2 or 3 days, or once a week. */
+  samplingIntervalMinutes: z.union([z.literal(1440), z.literal(2880), z.literal(4320), z.literal(10080)]).optional(),
+  /** Sample every function on every API, instead of one function per API (more calls). */
+  samplingAllFunctions: z.boolean().optional(),
 });
 
 export const READINESS_ORDER = ['unavailable', 'degraded', 'single', 'untested', 'redundant'] as const;
@@ -63,7 +72,7 @@ export class GroupsController {
   @Get()
   async list(@CurrentSession() s: Session) {
     const groups = await this.db.many(
-      `select g.id, g.display_name, g.slug, g.owner_namespace_id, g.created_at,
+      `select g.id, g.display_name, g.slug, g.owner_namespace_id, g.created_at, g.build_status,
               (select count(*)::int from group_sources gs where gs.group_id = g.id and gs.enabled) as source_count,
               (select count(*)::int from group_functions gf where gf.group_id = g.id and gf.status = 'published') as function_count
          from groups g where g.workspace_id = $1 and g.deleted_at is null order by g.created_at`,
@@ -102,6 +111,19 @@ export class GroupsController {
         for (const endpointId of endpointIds) {
           await client.query(`insert into group_sources (group_id, endpoint_id) values ($1,$2)`, [g.rows[0].id, endpointId]);
         }
+        if (input.keyId) {
+          const bound = await client.query(
+            `update gateway_keys set scopes = jsonb_build_object('groups', jsonb_build_array($1::text)), name = left($4 || ' key', 60)
+              where id = $2 and workspace_id = $3 and revoked_at is null and scopes->'groups' = '[]'::jsonb returning id`,
+            [g.rows[0].id, input.keyId, s.workspaceId, input.displayName],
+          );
+          if (!bound.rowCount) throw badRequest('That key can’t be attached to a new group');
+          // Unbound keys left behind (e.g. the page was reloaded) are revoked.
+          await client.query(
+            `update gateway_keys set revoked_at = now() where workspace_id = $1 and revoked_at is null and scopes->'groups' = '[]'::jsonb`,
+            [s.workspaceId],
+          );
+        }
         return g.rows[0];
       })
       .catch((error: { code?: string }) => {
@@ -125,10 +147,35 @@ export class GroupsController {
     );
     const functions = await this.db.many(
       `select gf.id, gf.slug, gf.operation, gf.operation_version, gf.status, gf.config_version, gf.published_at,
-              (select count(*)::int from function_candidates fc where fc.function_id = gf.id and fc.enabled) as candidate_count
+              (select count(*)::int from function_candidates fc where fc.function_id = gf.id and fc.enabled) as candidate_count,
+              -- Different APIs behind the function: 2+ means it's shared, so one can back up another.
+              (select count(distinct e.provider_id)::int from function_candidates fc
+                 join group_sources gs on gs.id = fc.group_source_id join endpoints e on e.id = gs.endpoint_id
+                -- Drafts keep their candidates disabled until published, so count them all for a draft.
+                where fc.function_id = gf.id and (fc.enabled or gf.status = 'draft')) as provider_count,
+              -- The APIs behind it, by name (same rule as provider_count).
+              (select coalesce(array_agg(distinct p.supplier order by p.supplier), '{}') from function_candidates fc
+                 join group_sources gs on gs.id = fc.group_source_id join endpoints e on e.id = gs.endpoint_id join providers p on p.id = e.provider_id
+                where fc.function_id = gf.id and (fc.enabled or gf.status = 'draft')) as suppliers,
+              -- Sample tests: how many of its APIs passed their latest one, out of how many were sampled.
+              (select count(*)::int from function_candidates fc where fc.function_id = gf.id and fc.last_sample_ok) as samples_passed,
+              (select count(*)::int from function_candidates fc where fc.function_id = gf.id and fc.last_sampled_at is not null) as samples_run,
+              -- Last 7 days of real traffic.
+              (select count(*)::int from request_traces t where t.function_id = gf.id and t.created_at > now() - interval '7 days') as requests_7d,
+              (select count(*)::int from request_traces t where t.function_id = gf.id and t.created_at > now() - interval '7 days' and t.outcome = 'success') as successes_7d,
+              (select percentile_cont(0.5) within group (order by t.duration_ms) from request_traces t
+                where t.function_id = gf.id and t.created_at > now() - interval '7 days' and t.outcome = 'success') as p50_ms_7d,
+              (select max(t.created_at) from request_traces t where t.function_id = gf.id) as last_request_at
          from group_functions gf where gf.group_id = $1 order by gf.created_at`,
       [id],
     );
+    const catalog = await loadCatalog(this.db, s.workspaceId);
+    for (const f of functions) {
+      const op = catalog.get(f.operation, f.operation_version);
+      f.title = op?.title ?? f.slug;
+      f.inputs = op?.input.map((i) => i.name) ?? [];
+      f.p50_ms_7d = f.p50_ms_7d === null ? null : Math.round(f.p50_ms_7d);
+    }
     return {
       group: {
         id: g.id,
@@ -139,7 +186,19 @@ export class GroupsController {
         created_at: g.created_at,
         build_status: g.build_status,
         build_error: g.build_error,
+        build_notes: g.build_notes ?? [],
+        build_total: g.build_total,
         last_ping_at: g.last_ping_at,
+        sampling_enabled: g.sampling_enabled,
+        sampling_interval_minutes: g.sampling_interval_minutes,
+        sampling_all_functions: g.sampling_all_functions,
+        // The customer's app already calls ark3 through another group, so onboarding needn't test the connection again.
+        workspace_connected: Boolean(
+          await this.db.one(`select 1 from groups where workspace_id = $1 and id <> $2 and deleted_at is null and last_ping_at is not null limit 1`, [
+            s.workspaceId,
+            id,
+          ]),
+        ),
       },
       sources,
       functions,
@@ -164,8 +223,24 @@ export class GroupsController {
         throw badRequest((error as Error).message, 'invalid_policy');
       }
     }
-    await this.db.many(`update groups set display_name = $2, policy = $3 where id = $1`, [id, input.displayName ?? g.display_name, policy]);
-    await audit(this.db, s, 'group.updated', id, { displayName: input.displayName, policyChanged: input.policy !== undefined });
+    await this.db.many(
+      `update groups set display_name = $2, policy = $3, sampling_enabled = $4, sampling_interval_minutes = $5, sampling_all_functions = $6 where id = $1`,
+      [
+        id,
+        input.displayName ?? g.display_name,
+        policy,
+        input.samplingEnabled ?? g.sampling_enabled,
+        input.samplingIntervalMinutes ?? g.sampling_interval_minutes,
+        input.samplingAllFunctions ?? g.sampling_all_functions,
+      ],
+    );
+    await audit(this.db, s, 'group.updated', id, {
+      displayName: input.displayName,
+      policyChanged: input.policy !== undefined,
+      sampling: input.samplingEnabled,
+      samplingIntervalMinutes: input.samplingIntervalMinutes,
+      samplingAllFunctions: input.samplingAllFunctions,
+    });
     return this.get(s, id);
   }
 

@@ -1,4 +1,9 @@
-export type RoutingMode = 'balanced' | 'reliability' | 'speed' | 'cost' | 'priority';
+/**
+ * Every mode ranks APIs by reliability first. 'speed' (the default) and 'cost' are the customer's
+ * choice for choosing between equally reliable APIs. 'balanced' and 'reliability' are older modes
+ * (speed and cost weighed together); 'priority' is a fixed order used internally and in tests.
+ */
+export type RoutingMode = 'speed' | 'cost' | 'balanced' | 'reliability' | 'priority';
 
 export interface RoutingPolicy {
   mode: RoutingMode;
@@ -17,7 +22,7 @@ export interface RoutingPolicy {
 }
 
 export const DEFAULT_POLICY: RoutingPolicy = {
-  mode: 'balanced',
+  mode: 'speed',
   priorityFallback: true,
   maxAttempts: 3,
   deadlineMs: 8000,

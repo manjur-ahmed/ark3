@@ -7,6 +7,7 @@ import { loadConfig } from '../config';
 import { GatewayCore } from '../core/gateway-core';
 import { Db } from '../db/db';
 import { inputJsonSchema, loadCatalog, outputJsonSchema, validateInput } from '../operations/registry';
+import type { OperationDefinition } from '../operations/registry';
 import { effectivePolicy, parsePolicy } from '../routing/policy';
 import { GroupsController } from './groups.controller';
 import { mappingSourceFor, proposeForGroup, testMapping } from './proposer';
@@ -22,6 +23,15 @@ const CreateDraft = z.object({
   /** Editable example request body, validated against the contract. */
   exampleInput: z.record(z.string(), z.string()).optional(),
 });
+
+/**
+ * A test example rebuilt from what's documented: the contract's own example inputs and the endpoint's
+ * documented example response. Used when a mapping's original example was lost (e.g. older builds).
+ */
+function fixtureFromDocs(op: OperationDefinition, doc: { responseExample?: unknown } | null) {
+  if (doc?.responseExample === undefined) return undefined;
+  return { input: Object.fromEntries(op.input.filter((f) => f.required !== false).map((f) => [f.name, f.example])), response: doc.responseExample };
+}
 
 const UpdateFunction = z.object({
   policyOverride: z.any().optional(),
@@ -80,6 +90,9 @@ export class FunctionsController {
       [input.groupSourceIds, groupId, s.workspaceId],
     );
     if (sources.length !== new Set(input.groupSourceIds).size) throw badRequest('Every source must be an enabled member of this group');
+    // Keep the caller's order: it sets each new candidate's priority (the order tried in fixed-order routing).
+    // The query above returns rows in no particular order.
+    sources.sort((a, b) => input.groupSourceIds.indexOf(a.group_source_id) - input.groupSourceIds.indexOf(b.group_source_id));
 
     return this.db.tx(async (client) => {
       const existing = await client.query(`select * from group_functions where group_id = $1 and slug = $2 for update`, [groupId, slug]);
@@ -135,7 +148,14 @@ export class FunctionsController {
        order by version desc limit 1`,
       [endpointId, operation, version, JSON.stringify(source.mapping)],
     );
-    if (same.rows[0]) return same.rows[0].id as string;
+    // The adapter keeps its own test example (the endpoint's draft slot can later be reused for another function).
+    if (same.rows[0]) {
+      await client.query(
+        `update adapter_versions set provenance = provenance || jsonb_build_object('fixture', $2::jsonb) where id = $1 and not provenance ? 'fixture'`,
+        [same.rows[0].id, JSON.stringify(source.fixture ?? null)],
+      );
+      return same.rows[0].id as string;
+    }
     const next = await client.query(`select coalesce(max(version), 0) + 1 as v from adapter_versions where endpoint_id = $1 and operation = $2`, [
       endpointId,
       operation,
@@ -143,7 +163,16 @@ export class FunctionsController {
     const row = await client.query(
       `insert into adapter_versions (workspace_id, endpoint_id, operation, operation_version, version, mapping, status, test_results, provenance)
        values ($1,$2,$3,$4,$5,$6,'draft',$7,$8) returning id`,
-      [s.workspaceId, endpointId, operation, version, next.rows[0].v, JSON.stringify(source.mapping), JSON.stringify(tests), source.provenance],
+      [
+        s.workspaceId,
+        endpointId,
+        operation,
+        version,
+        next.rows[0].v,
+        JSON.stringify(source.mapping),
+        JSON.stringify(tests),
+        { ...source.provenance, fixture: source.fixture },
+      ],
     );
     return row.rows[0].id as string;
   }
@@ -156,7 +185,8 @@ export class FunctionsController {
     const candidates = await this.db.many(
       `select fc.id, fc.priority, fc.enabled, gs.enabled as source_enabled, e.id as endpoint_id, e.name as endpoint_name, e.cost_micros,
               p.supplier, p.failure_domain, c.status as connection_status, c.marketplace,
-              av.id as adapter_version_id, av.version as adapter_version, av.status as adapter_status, av.mapping, av.test_results, av.provenance
+              av.id as adapter_version_id, av.version as adapter_version, av.status as adapter_status, av.mapping, av.test_results, av.provenance,
+              fc.last_sampled_at, fc.last_sample_ok, fc.last_sample_detail
          from function_candidates fc join group_sources gs on gs.id = fc.group_source_id
          join endpoints e on e.id = gs.endpoint_id join providers p on p.id = e.provider_id join connections c on c.id = e.connection_id
          join adapter_versions av on av.id = fc.adapter_version_id
@@ -169,6 +199,9 @@ export class FunctionsController {
     );
     const url = `${loadConfig().gatewayPublicUrl}/${group.owner_namespace_id}/${group.slug}/${fn.slug}`;
     const example = Object.fromEntries(op.input.map((f) => [f.name, f.example]));
+    // Which API the router would try first (active) and next (main backup) right now.
+    const loaded = await this.core.loadFunction(functionId, s.workspaceId, fn.status !== 'published');
+    const order = loaded ? await this.core.routingOrder(loaded, fn.status !== 'published') : [];
     return {
       function: { ...fn, policy_effective: effectivePolicy(group.policy, fn.policy_override), url },
       operation: {
@@ -179,7 +212,11 @@ export class FunctionsController {
         input: inputJsonSchema(op),
         output: outputJsonSchema(op),
       },
-      candidates,
+      candidates: candidates.map((c) => {
+        const rank = order.indexOf(c.id);
+        return { ...c, role: rank === 0 ? 'active' : rank === 1 ? 'backup' : rank > 1 ? 'standby' : 'unavailable' };
+      }),
+      exampleInput: loaded ? await this.core.exampleInput(loaded) : example,
       history,
       health: fn.status === 'published' ? await this.core.functionHealth(functionId, s.workspaceId) : null,
       curl: `curl -X POST ${url} \\\n  -H "Authorization: Bearer $ARK3_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '${JSON.stringify(example)}'`,
@@ -241,7 +278,7 @@ export class FunctionsController {
     const result = await this.db.tx(async (client) => {
       const rows = (
         await client.query(
-          `select fc.id, fc.enabled, av.id as adapter_id, av.status, av.mapping, av.provenance, e.template_key, e.draft_mapping, e.id as endpoint_id
+          `select fc.id, fc.enabled, av.id as adapter_id, av.status, av.mapping, av.provenance, e.template_key, e.draft_mapping, e.doc, e.id as endpoint_id
              from function_candidates fc join adapter_versions av on av.id = fc.adapter_version_id
              join group_sources gs on gs.id = fc.group_source_id and gs.enabled join endpoints e on e.id = gs.endpoint_id and e.removed_at is null
             where fc.function_id = $1 and av.workspace_id = $2`,
@@ -251,8 +288,22 @@ export class FunctionsController {
       const toPublish = rows.filter((r) => r.enabled || !candidateIds || candidateIds.includes(r.id));
       if (!toPublish.length) throw new ApiError(422, 'nothing_to_publish', 'No candidates to publish');
       for (const r of toPublish) {
+        // Test against the adapter's own example. The endpoint's draft is only a fallback for older adapters, and only
+        // when it's for this same function (a later build may have reused the endpoint's draft slot for another one).
         const source = mappingSourceFor({ id: r.endpoint_id, template_key: r.template_key, draft_mapping: r.draft_mapping });
-        const tests = testMapping(op, { ...(source ?? ({} as any)), mapping: r.mapping, fixture: source?.fixture ?? { input: {}, response: {} } });
+        const fixture =
+          r.provenance?.fixture ??
+          (source && source.operation === fn.operation && source.operationVersion === fn.operation_version ? source.fixture : undefined) ??
+          fixtureFromDocs(op, r.doc);
+        if (!fixture)
+          throw new ApiError(422, 'tests_failed', 'Publication blocked: this mapping has no test example and its API has no documented example');
+        const tests = testMapping(op, {
+          operation: op.slug,
+          operationVersion: op.version,
+          mapping: r.mapping,
+          fixture,
+          provenance: r.provenance ?? { kind: 'ai' },
+        });
         const failed = tests.filter((t) => !t.passed);
         if (failed.length) {
           throw new ApiError(
@@ -341,6 +392,22 @@ export class FunctionsController {
   }
 
   /** Test from the dashboard: a real routed request through this group's candidates. */
+  /** Sample-test every API behind the function now (one call each, with its example input). */
+  @Post(':functionId/sample')
+  @HttpCode(200)
+  async sample(
+    @CurrentSession() s: Session,
+    @Param('groupId', ParseUUIDPipe) groupId: string,
+    @Param('functionId', ParseUUIDPipe) functionId: string,
+  ) {
+    const row = await this.ownedFunction(s, groupId, functionId);
+    const fn = await this.core.loadFunction(functionId, s.workspaceId, true);
+    if (!fn) throw notFound('Function not found');
+    const results = await this.core.sampleFunction(fn, row.status !== 'published');
+    await audit(this.db, s, 'function.sampled', functionId, { passed: results.filter((r) => r.ok).length, total: results.length });
+    return { results };
+  }
+
   @Post(':functionId/test')
   @HttpCode(200)
   async test(

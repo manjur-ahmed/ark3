@@ -1,16 +1,18 @@
-import { BarChart3, Boxes, ChevronRight, ChevronsUpDown, KeyRound, LogOut, Menu, PanelLeft, Plug, Settings, X } from 'lucide-react'
+import { BarChart3, Boxes, ChevronRight, ChevronsUpDown, History, KeyRound, LogOut, Menu, PanelLeft, Plug, ScrollText, Settings, X } from 'lucide-react'
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { Loading } from '../components/ui'
+import { DashboardBuildNotice } from './BuildNotice'
 import { DASHBOARD_ENABLED } from '../lib/api'
 import { ChromeProvider, useChrome } from '../lib/chrome'
 import { useSession } from '../lib/session'
 
-// Exactly three primary destinations. Keys, usage and settings live in the
-// workspace menu; everything else is nested inside a group.
+// The primary destinations. Keys, usage and settings live in the workspace
+// menu; everything else is nested inside a group.
 const NAV = [
   { to: '/app/analytics', label: 'Analytics', icon: BarChart3 },
   { to: '/app/groups', label: 'Groups', icon: Boxes },
+  { to: '/app/logs', label: 'Logs', icon: ScrollText },
   { to: '/app/platforms', label: 'Connected platforms', icon: Plug },
 ]
 
@@ -49,6 +51,9 @@ function WorkspaceMenu() {
           <Link role="menuitem" to="/app/account#settings" onClick={() => setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-surface-2">
             <Settings className="size-4 text-ink-3" aria-hidden /> Account settings
           </Link>
+          <Link role="menuitem" to="/app/activity" onClick={() => setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-surface-2">
+            <History className="size-4 text-ink-3" aria-hidden /> Activity
+          </Link>
           <button
             role="menuitem"
             className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-surface-2"
@@ -65,15 +70,23 @@ function WorkspaceMenu() {
   )
 }
 
+/** The header icon for the current page: the sidebar section's icon, or the account menu's for Account. */
+function pageIcon(pathname: string) {
+  if (pathname.startsWith('/app/account')) return KeyRound
+  if (pathname.startsWith('/app/activity')) return History
+  return NAV.find((n) => pathname.startsWith(n.to))?.icon ?? Boxes
+}
+
 function Topbar({ onToggleNav, navOpen }: { onToggleNav: () => void; navOpen: boolean }) {
   const { crumbs, setActionsEl } = useChrome()
+  const Icon = pageIcon(useLocation().pathname)
   return (
     <header className="flex min-h-14 items-center gap-3 border-b border-line px-4 py-2 md:px-5">
       <button className="rounded-md p-1.5 text-ink-2 hover:bg-surface-2 md:hidden" onClick={onToggleNav} aria-label="Toggle navigation" aria-expanded={navOpen}>
         {navOpen ? <X className="size-5" /> : <Menu className="size-5" />}
       </button>
       <span className="hidden size-7 shrink-0 place-items-center rounded-md bg-accent-soft text-accent sm:grid" aria-hidden>
-        <Boxes className="size-4" />
+        <Icon className="size-4" />
       </span>
       <nav aria-label="Breadcrumb" className="min-w-0 flex-1">
         <ol className="flex min-w-0 items-center gap-1.5 text-sm">
@@ -178,6 +191,7 @@ function Shell() {
             </div>
           )}
           <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-8 md:px-8 md:py-10">
+            <DashboardBuildNotice />
             <Outlet />
           </main>
         </div>

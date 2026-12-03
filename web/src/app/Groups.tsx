@@ -1,6 +1,6 @@
-import { Plus } from 'lucide-react'
+import { ChevronRight, Plus } from 'lucide-react'
 import { Link } from 'react-router-dom'
-import { CopyButton, Empty, ErrorText, Loading, PageHeader, ReadinessBadge } from '../components/ui'
+import { Empty, ErrorText, Loading, PageHeader, ReadinessBadge } from '../components/ui'
 import type { GroupSummary } from '../lib/api'
 import { TopbarActions, useCrumbs } from '../lib/chrome'
 import { useApi } from '../lib/hooks'
@@ -15,38 +15,37 @@ export function Groups() {
           <Plus className="size-4" aria-hidden /> Create group
         </Link>
       </TopbarActions>
-      <PageHeader
-        title="Groups"
-        description="Each group is a set of your imported APIs behind one stable base URL. Requests only ever fall back within the group."
-      />
+      <PageHeader title="Groups" description="Each group is one stable endpoint for a set of your APIs. Requests only ever fall back within the group." />
       <ErrorText>{error}</ErrorText>
       {loading && !data ? (
         <Loading />
       ) : !data?.groups.length ? (
         <Empty title="No groups yet">
-          Create a group from APIs you’ve imported in <Link className="text-accent underline" to="/app/platforms">Connected platforms</Link>.
+          <Link className="text-accent underline" to="/onboarding?step=group">
+            Create your first group
+          </Link>{' '}
+          from the APIs you subscribe to.
         </Empty>
       ) : (
-        <div className="overflow-hidden rounded-lg border border-line bg-surface">
-          <ul className="divide-y divide-line">
-            {data.groups.map((g) => (
-              <li key={g.id} className="flex flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3">
-                <div className="min-w-0 flex-1 basis-64">
-                  <Link to={`/app/groups/${g.id}`} className="font-medium hover:underline">
-                    {g.display_name}
-                  </Link>
-                  <div className="mt-0.5 flex min-w-0 items-center gap-1">
-                    <code className="truncate text-xs text-ink-3">{g.base_url}</code>
-                    <CopyButton text={g.base_url} label="Copy URL" />
-                  </div>
+        <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface">
+          {data.groups.map((g) => (
+            <li key={g.id}>
+              <Link to={`/app/groups/${g.id}`} className="group flex items-center gap-x-6 gap-y-2 px-4 py-3.5 transition hover:bg-surface-2">
+                <div className="min-w-0 flex-1">
+                  <p className="font-medium">{g.display_name}</p>
+                  <code className="block truncate text-xs text-ink-3">{g.base_url}</code>
                 </div>
-                <span className="text-sm text-ink-2 tabular-nums">{g.source_count} sources</span>
-                <span className="text-sm text-ink-2 tabular-nums">{g.function_count} published functions</span>
-                <ReadinessBadge value={g.health} />
-              </li>
-            ))}
-          </ul>
-        </div>
+                <span className="hidden text-sm text-ink-2 tabular-nums sm:inline">
+                  {g.function_count} published function{g.function_count === 1 ? '' : 's'}
+                </span>
+                <span className="hidden sm:inline">
+                  <ReadinessBadge value={g.health} />
+                </span>
+                <ChevronRight className="size-4 shrink-0 text-ink-3 transition group-hover:translate-x-0.5 group-hover:text-ink" aria-hidden />
+              </Link>
+            </li>
+          ))}
+        </ul>
       )}
     </>
   )

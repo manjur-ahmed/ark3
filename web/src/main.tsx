@@ -5,6 +5,8 @@ import { Account } from './app/Account'
 import { Analytics } from './app/Analytics'
 import { AppLayout } from './app/AppLayout'
 import { CreateGroup } from './app/CreateGroup'
+import { Activity } from './app/Activity'
+import { Logs } from './app/Logs'
 import { FunctionDetail } from './app/FunctionDetail'
 import { GroupDetail } from './app/GroupDetail'
 import { Groups } from './app/Groups'
@@ -45,6 +47,8 @@ createRoot(document.getElementById('root')!).render(
             <Route path="groups/:groupId/functions/:functionId" element={<FunctionDetail />} />
             <Route path="platforms" element={<Platforms />} />
             <Route path="account" element={<Account />} />
+            <Route path="activity" element={<Activity />} />
+            <Route path="logs" element={<Logs />} />
           </Route>
         </Routes>
       </BrowserRouter>

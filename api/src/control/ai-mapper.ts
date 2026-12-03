@@ -138,6 +138,8 @@ export interface OpenAiConfig {
   apiKey: string;
   model: string;
   baseUrl?: string;
+  /** 0 unless retrying: a retry at temperature 0 would just repeat the same answer. */
+  temperature?: number;
 }
 
 export function openAiConfig(): OpenAiConfig | null {
@@ -182,7 +184,7 @@ export async function proposeWithOpenAi(
       headers: { authorization: `Bearer ${config.apiKey}`, 'content-type': 'application/json' },
       body: JSON.stringify({
         model: config.model,
-        temperature: 0,
+        temperature: config.temperature ?? 0,
         messages: [
           { role: 'system', content: SYSTEM },
           { role: 'user', content: user },

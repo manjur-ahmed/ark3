@@ -1,7 +1,8 @@
 // Reads an API's public RapidAPI listing page (the same docs a developer sees
 // in the browser) to learn its host, endpoints, parameters and examples.
 // Only https://rapidapi.com/<owner>/api/<slug> is accepted; one bounded fetch
-// per link the customer pastes. Nothing here uses the customer's key.
+// per link the customer pastes, plus two more (CSRF token + GraphQL query) when
+// the page leaves out the API's OpenAPI document. Nothing here uses the customer's key.
 // Whether automated reads of listing pages are permitted is an open terms
 // question (TODO.md); keep usage to explicit, customer-initiated imports.
 
@@ -38,7 +39,15 @@ export interface Listing {
   endpoints: ListingEndpoint[];
 }
 
-export class ListingError extends Error {}
+export class ListingError extends Error {
+  /** True when trying again might work (timeouts, network errors, 429, 5xx). */
+  constructor(
+    message: string,
+    readonly transient = false,
+  ) {
+    super(message);
+  }
+}
 
 export function parseListingUrl(raw: string): { owner: string; slug: string; url: string } {
   const m = LISTING.exec(raw.trim());
@@ -128,7 +137,7 @@ const trim = (s: unknown, n: number) => (typeof s === 'string' ? (s.length > n ?
 
 function example(p: any): string | undefined {
   const v = p?.example ?? p?.schema?.example ?? p?.schema?.default;
-  return v === undefined || v === null ? undefined : String(v).slice(0, 300);
+  return v === undefined || v === null || v === '' ? undefined : String(v).slice(0, 300);
 }
 
 function responseExampleOf(op: any): unknown {
@@ -183,8 +192,35 @@ function requestBodyOf(spec: any, op: any): { params: ListingParam[]; example?: 
   return { params, example: ex && typeof ex === 'object' && !Array.isArray(ex) ? (ex as Record<string, unknown>) : undefined };
 }
 
+/** The API's current public host from the listing data ("publicdns": [{ "address": ..., "current": true }]). */
+export function currentPublicHost(flight: string): string | undefined {
+  for (const m of flight.matchAll(/"publicdns":(\[[^\]]*\])/g)) {
+    try {
+      const entries = JSON.parse(m[1]) as Array<{ address?: string; current?: boolean }>;
+      const current = entries.find((e) => e.current && /^[a-z0-9-]+\.p\.rapidapi\.com$/.test(e.address ?? ''));
+      if (current?.address) return current.address;
+    } catch {
+      // Not plain JSON here; keep looking.
+    }
+  }
+  return undefined;
+}
+
 /** Extract host, endpoints and (when published) the OpenAPI details from page HTML. */
-export function parseListingHtml(html: string, ref: { owner: string; slug: string; url: string }): Listing {
+export function parseListingHtml(html: string, ref: { owner: string; slug: string; url: string }, fallbackSpec?: unknown): Listing {
+  return readListing(html, ref, fallbackSpec).listing;
+}
+
+/**
+ * Like parseListingHtml, and also says whether the page lacked its OpenAPI document. Some listings
+ * (e.g. irrors-apis/instagram-looter2) leave it out of the page; RapidAPI's own page then loads it
+ * in the browser, and fetchListing does the same (see fetchListingSpec).
+ */
+function readListing(
+  html: string,
+  ref: { owner: string; slug: string; url: string },
+  fallbackSpec?: unknown,
+): { listing: Listing; specMissing: boolean; versionId?: string } {
   const flight = decodeFlight(html);
   if (!flight) throw new ListingError('Couldn’t read this listing page');
 
@@ -192,12 +228,14 @@ export function parseListingHtml(html: string, ref: { owner: string; slug: strin
   const at = flight.indexOf('"apiVersionType"');
   const versionStart = at < 0 ? -1 : flight.lastIndexOf('{"id":"apiversion_', at);
   if (versionStart < 0) throw new ListingError('No endpoints found on this listing');
-  const version = parseJsonAt(flight, versionStart) as { endpoints?: any[]; spec?: string | null };
+  const version = parseJsonAt(flight, versionStart) as { id?: string; endpoints?: any[]; spec?: string | null };
 
-  // Host: the most frequent *.p.rapidapi.com on the page.
+  // Host: RapidAPI's own record of the API's current public host. Only if the page has none, the most
+  // frequent *.p.rapidapi.com on it (that guess can be wrong: a provider's written docs may quote
+  // another, stale host many times, e.g. ReefAPI's docs use vinted.p.rapidapi.com).
   const counts = new Map<string, number>();
   for (const h of html.match(/[a-z0-9-]+\.p\.rapidapi\.com/g) ?? []) counts.set(h, (counts.get(h) ?? 0) + 1);
-  const host = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+  const host = currentPublicHost(flight) ?? [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
   if (!host) throw new ListingError('Couldn’t find this API’s host');
 
   let spec: any = null;
@@ -213,6 +251,8 @@ export function parseListingHtml(html: string, ref: { owner: string; slug: strin
       }
     }
   }
+  const specMissing = !spec?.paths;
+  if (specMissing && isSpec(fallbackSpec)) spec = fallbackSpec;
 
   const endpoints: ListingEndpoint[] = [];
   for (const e of version.endpoints ?? []) {
@@ -246,26 +286,94 @@ export function parseListingHtml(html: string, ref: { owner: string; slug: strin
   // Display-name links resolve to the same page; keep the canonical slug link so an API is never imported twice.
   const slug = canonicalSlug(flight, ref.owner) ?? (/^[A-Za-z0-9_.-]+$/.test(ref.slug) ? ref.slug : null);
   const url = slug ? `https://rapidapi.com/${ref.owner}/api/${slug}` : ref.url;
-  return { url, owner: ref.owner, slug: slug ?? ref.slug, title: trim(spec?.info?.title || slug || ref.slug, 120), host, endpoints };
+  return {
+    listing: { url, owner: ref.owner, slug: slug ?? ref.slug, title: trim(spec?.info?.title || slug || ref.slug, 120), host, endpoints },
+    specMissing,
+    versionId: typeof version.id === 'string' ? version.id : undefined,
+  };
 }
 
+const isSpec = (v: unknown): v is { paths: Record<string, unknown> } =>
+  Boolean(v && typeof v === 'object' && (v as any).paths && typeof (v as any).paths === 'object');
+
+const SPEC_QUERY = `query getApiOas($apiVersionId: ID, $apiSlug: String, $apiOwnerSlug: String) {
+  exportOpenApiDocument(apiVersionId: $apiVersionId, apiSlug: $apiSlug, ownerSlug: $apiOwnerSlug, includeExtensions: false) {
+    openapi info { title version description } servers { url } paths components
+  }
+}`;
+
+/**
+ * The API's OpenAPI document, read the way RapidAPI's own listing page loads it in the browser:
+ * a CSRF token from rapidapi.com/gateway/csrf, then one GraphQL query (getApiOas). This is an
+ * internal, undocumented RapidAPI interface (product decision 2026-12-02, see TODO.md); it uses
+ * no customer key and returns only what the public page shows. Returns null if anything about
+ * it fails or changes, so the import falls back to what the page itself had.
+ */
+export async function fetchListingSpec(
+  ref: { owner: string; slug: string },
+  versionId: string | undefined,
+  fetchImpl: typeof fetch = fetch,
+  signal?: AbortSignal,
+): Promise<{ paths: Record<string, unknown> } | null> {
+  try {
+    const headers: Record<string, string> = { accept: 'application/json', 'user-agent': 'ark3-importer/1.0' };
+    const csrfRes = await fetchImpl('https://rapidapi.com/gateway/csrf', { signal, redirect: 'manual', headers });
+    if (csrfRes.status !== 200) return null;
+    const token = ((await csrfRes.json()) as { csrfToken?: unknown })?.csrfToken;
+    if (typeof token !== 'string' || !token) return null;
+    const cookies = (csrfRes.headers.getSetCookie?.() ?? []).map((c) => c.split(';')[0]).join('; ');
+    const res = await fetchImpl('https://rapidapi.com/gateway/graphql', {
+      method: 'POST',
+      signal,
+      redirect: 'manual',
+      headers: { ...headers, 'content-type': 'application/json', 'csrf-token': token, ...(cookies ? { cookie: cookies } : {}) },
+      body: JSON.stringify({
+        operationName: 'getApiOas',
+        query: SPEC_QUERY,
+        variables: { apiOwnerSlug: ref.owner, apiSlug: ref.slug, ...(versionId ? { apiVersionId: versionId } : {}) },
+      }),
+    });
+    if (res.status !== 200) return null;
+    const text = await res.text();
+    if (text.length > MAX_PAGE_BYTES) return null;
+    const doc = (JSON.parse(text) as { data?: { exportOpenApiDocument?: unknown } })?.data?.exportOpenApiDocument;
+    return isSpec(doc) ? doc : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Reads a listing, retrying once after a short pause if RapidAPI was slow, unreachable or briefly refused (429/5xx). */
 export async function fetchListing(rawUrl: string, fetchImpl: typeof fetch = fetch): Promise<Listing> {
+  try {
+    return await fetchListingOnce(rawUrl, fetchImpl);
+  } catch (error) {
+    if (!(error instanceof ListingError) || !error.transient) throw error;
+    await new Promise((r) => setTimeout(r, 1_500));
+    return fetchListingOnce(rawUrl, fetchImpl);
+  }
+}
+
+async function fetchListingOnce(rawUrl: string, fetchImpl: typeof fetch): Promise<Listing> {
   const ref = parseListingUrl(rawUrl);
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15_000);
+  const timer = setTimeout(() => controller.abort(), 30_000);
   try {
     const res = await fetchImpl(ref.url, {
       signal: controller.signal,
       redirect: 'manual',
       headers: { accept: 'text/html', 'user-agent': 'ark3-importer/1.0' },
     });
-    if (res.status !== 200) throw new ListingError(`RapidAPI returned HTTP ${res.status} for this listing`);
+    if (res.status !== 200) throw new ListingError(`RapidAPI returned HTTP ${res.status} for this listing`, res.status === 429 || res.status >= 500);
     const html = await res.text();
     if (html.length > MAX_PAGE_BYTES) throw new ListingError('Listing page is unexpectedly large');
-    return parseListingHtml(html, ref);
+    const first = readListing(html, ref);
+    if (!first.specMissing) return first.listing;
+    const spec = await fetchListingSpec({ owner: ref.owner, slug: first.listing.slug }, first.versionId, fetchImpl, controller.signal);
+    return spec ? readListing(html, ref, spec).listing : first.listing;
   } catch (error) {
     if (error instanceof ListingError) throw error;
-    throw new ListingError(controller.signal.aborted ? 'Timed out reading the listing' : 'Couldn’t reach RapidAPI');
+    throw new ListingError(controller.signal.aborted ? 'Timed out reading the listing' : 'Couldn’t reach RapidAPI', true);
   } finally {
     clearTimeout(timer);
   }
@@ -283,6 +391,12 @@ export function sampleRequestFor(e: ListingEndpoint): {
     if (!p.required || p.example === undefined) continue;
     if (p.in === 'query') query[p.name] = p.example;
     else if (p.in === 'path') pathParams[p.name] = p.example;
+  }
+  // No required inputs but documented optional ones (e.g. "username or id"): an empty call would
+  // usually just be refused, so use the first optional query input that has an example.
+  if (!e.params.some((p) => p.required) && !e.bodyExample) {
+    const first = e.params.find((p) => p.in === 'query' && p.example !== undefined);
+    if (first) query[first.name] = first.example!;
   }
   return { query, pathParams, ...(e.bodyExample ? { body: e.bodyExample } : {}) };
 }

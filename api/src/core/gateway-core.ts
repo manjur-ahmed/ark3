@@ -58,6 +58,15 @@ export async function loadCandidates(db: Db, functionId: string, workspaceId: st
   }));
 }
 
+/** Bodies kept in the logs: as-is up to 16 KB, otherwise a truncated text preview. */
+const MAX_LOGGED_BODY = 16_000;
+export function capJson(value: unknown): string | null {
+  if (value === undefined) return null;
+  const text = JSON.stringify(value) ?? null;
+  if (text === null) return null;
+  return text.length <= MAX_LOGGED_BODY ? text : JSON.stringify({ truncated: true, preview: text.slice(0, MAX_LOGGED_BODY) });
+}
+
 export class GatewayCore {
   readonly router: Router;
 
@@ -90,7 +99,10 @@ export class GatewayCore {
     const connector = connectorFor(conn.marketplace);
     if (!connector?.canDispatch()) return { status: 0, failure: 'network', quotaHeaders: {}, durationMs: 0 };
     try {
-      const origin = checkUrlShape(req.url, { mockOrigin: config.mockUpstreamUrl, allowMock: conn.marketplace === 'mock' });
+      // checkUrlShape validates a base URL, which must not carry a query. A request URL does carry the
+      // mapped query parameters, so check its origin and path only (the query is built by ark3, not imported).
+      const url = new URL(req.url);
+      const origin = checkUrlShape(`${url.origin}${url.pathname}`, { mockOrigin: config.mockUpstreamUrl, allowMock: conn.marketplace === 'mock' });
       if (conn.marketplace === 'mock' && origin !== config.mockUpstreamUrl) throw new UnsafeUrlError('mock endpoint outside mock origin');
       if (conn.marketplace !== 'mock') await assertPublicHost(new URL(req.url).hostname);
     } catch {
@@ -156,16 +168,90 @@ export class GatewayCore {
         policy: fn.policy,
       });
     }
-    await this.persist(fn, requestId, gatewayKeyId, result, Date.now() - started);
+    await this.persist(fn, requestId, gatewayKeyId, result, Date.now() - started, body);
     return result;
   }
 
-  private async persist(fn: PublishedFunction, requestId: string, keyId: string | null, r: RouteResult, durationMs: number) {
+  /** The function's example input (saved when it was built), or the contract's own examples. */
+  async exampleInput(fn: PublishedFunction): Promise<Record<string, string>> {
+    const row = await this.db.one(`select example_input from group_functions where id = $1`, [fn.id]);
+    const fromContract = Object.fromEntries(fn.operation.input.filter((f) => f.required !== false).map((f) => [f.name, f.example]));
+    const saved = row?.example_input as Record<string, string> | null;
+    return saved && validateInput(fn.operation, saved).ok ? saved : fromContract;
+  }
+
+  /**
+   * Sample test: call each API behind the function on its own with the example input, and keep the
+   * latest result per API. It updates health like real traffic does, but never changes which API is
+   * preferred, and it isn't recorded as a customer request.
+   */
+  async sampleFunction(fn: PublishedFunction, includeDrafts = false, onlyCandidateId?: string) {
+    const input = await this.exampleInput(fn);
+    const candidates = (await loadCandidates(this.db, fn.id, fn.workspaceId, includeDrafts)).filter(
+      (c) => !onlyCandidateId || c.candidateId === onlyCandidateId,
+    );
+    const results: Array<{ candidateId: string; provider: string; ok: boolean | null; detail: string }> = [];
+    for (const c of candidates) {
+      const r = await this.router.route({
+        requestId: `sample_${c.candidateId.slice(0, 8)}_${Date.now()}`,
+        workspaceId: fn.workspaceId,
+        groupId: fn.groupId,
+        functionId: fn.id,
+        op: fn.operation,
+        input,
+        candidates: [c],
+        policy: { ...fn.policy, mode: 'priority', priorityFallback: false, maxAttempts: 1 },
+        sample: true,
+      });
+      const a = r.attempts[0];
+      // "Not found" means the API answered but the example (e.g. an item ID from its docs) no longer exists:
+      // that says nothing about whether the API works, so it's inconclusive (null), not a failure.
+      const ok: boolean | null = a?.classification === 'not_found' ? null : Boolean(a?.valid);
+      const detail = a
+        ? ok
+          ? `Valid response in ${a.durationMs} ms`
+          : ok === null
+            ? 'The API answered, but the example input wasn’t found (it may have been removed)'
+            : `${a.classification.replace(/_/g, ' ')}${a.httpStatus ? ` (HTTP ${a.httpStatus})` : ''}${a.detail ? `: ${a.detail}` : ''}`
+        : `Not tried: ${(r.excluded[0]?.reason ?? 'unavailable').replace(/_/g, ' ')}`;
+      await this.db.many(`update function_candidates set last_sampled_at = now(), last_sample_ok = $2, last_sample_detail = $3 where id = $1`, [
+        c.candidateId,
+        ok,
+        detail.slice(0, 300),
+      ]);
+      results.push({ candidateId: c.candidateId, provider: c.providerName, ok, detail });
+    }
+    return results;
+  }
+
+  /** The order the router would try the function's usable APIs in right now (first = active, second = main backup). */
+  async routingOrder(fn: PublishedFunction, includeDrafts = false): Promise<string[]> {
+    const usable = (await loadCandidates(this.db, fn.id, fn.workspaceId, includeDrafts)).filter(
+      (c) => (c.connectionStatus === 'active' || c.connectionStatus === 'unverified') && c.dispatchable,
+    );
+    const ranked = await this.router.rank(
+      {
+        requestId: 'order',
+        workspaceId: fn.workspaceId,
+        groupId: fn.groupId,
+        functionId: fn.id,
+        op: fn.operation,
+        input: {},
+        candidates: usable,
+        policy: fn.policy,
+      },
+      usable,
+    );
+    return ranked.map((c) => c.candidateId);
+  }
+
+  private async persist(fn: PublishedFunction, requestId: string, keyId: string | null, r: RouteResult, durationMs: number, requestBody: unknown) {
     await this.db.tx(async (client) => {
       const trace = await client.query(
         `insert into request_traces (workspace_id, group_id, function_id, gateway_key_id, request_id, outcome, http_status,
-                                     error_code, duration_ms, attempt_count, recovered, served_by_endpoint_id, estimated_cost_micros)
-         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) returning id`,
+                                     error_code, duration_ms, attempt_count, recovered, served_by_endpoint_id, estimated_cost_micros,
+                                     request_body, response_body)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) returning id`,
         [
           fn.workspaceId,
           fn.groupId,
@@ -180,6 +266,8 @@ export class GatewayCore {
           r.recovered,
           r.servedBy?.endpointId ?? null,
           r.estimatedCostMicros,
+          capJson(requestBody),
+          capJson(r.body),
         ],
       );
       for (const a of r.attempts) {

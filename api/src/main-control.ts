@@ -16,6 +16,7 @@ import { OnboardingController } from './control/onboarding.controller';
 import { QuickstartController } from './control/quickstart.controller';
 import { SessionGuard } from './control/session';
 import { CoreModule } from './core/core.module';
+import { Sampler } from './core/sampler';
 
 @Module({
   imports: [CoreModule],
@@ -30,7 +31,8 @@ import { CoreModule } from './core/core.module';
     QuickstartController,
   ],
   // GroupsController is also a provider so FunctionsController can reuse its ownership checks.
-  providers: [SessionGuard, GroupsController, FunctionsController],
+  // The sampler runs here (not in the gateway): it's background work for groups that switch sampling on.
+  providers: [SessionGuard, GroupsController, FunctionsController, Sampler],
 })
 class ControlModule {}
 

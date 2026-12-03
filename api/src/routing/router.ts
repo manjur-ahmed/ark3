@@ -90,6 +90,8 @@ export interface RouteArgs {
   input: Record<string, string>;
   candidates: RouteCandidate[];
   policy: RoutingPolicy;
+  /** A sample test: it still updates health (circuit, metrics) but never changes which provider is preferred. */
+  sample?: boolean;
 }
 
 // Failures that say something about the provider's health for everyone.
@@ -107,25 +109,40 @@ const HEALTH_FAILURES = new Set<Classification>([
 ]);
 
 const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
-const HYSTERESIS = 0.05;
 
 export const circuitScope = (c: Pick<RouteCandidate, 'endpointId' | 'connectionId'>) => `${c.endpointId}:${c.connectionId}`;
 const cooldownKey = (c: RouteCandidate) => `cd:${circuitScope(c)}`;
 const budgetKey = (groupId: string, now: number) => `budget:${groupId}:${new Date(now).toISOString().slice(0, 7)}`;
 
-export function score(policy: RoutingPolicy, m: Metrics, costMicros: number | null, maxCost: number): number {
-  const latency = clamp01(1 - m.latencyMs / policy.latencyTargetMs);
-  const affordability = costMicros === null || maxCost <= 0 ? 0.5 : clamp01(1 - costMicros / maxCost);
-  switch (policy.mode) {
-    case 'reliability':
-      return 0.7 * m.validRate + 0.3 * m.quality;
-    case 'speed':
-      return 0.8 * latency + 0.2 * m.validRate;
-    case 'cost':
-      return 0.8 * affordability + 0.2 * m.validRate;
-    default:
-      return 0.4 * m.validRate + 0.25 * m.quality + 0.2 * latency + 0.15 * affordability;
+/**
+ * How well an API delivers what the customer needs: how often it returns a valid response, and how
+ * complete those responses are (malformed or empty responses count against both). It always ranks first.
+ */
+export function reliability(m: Metrics): number {
+  return 0.7 * m.validRate + 0.3 * m.quality;
+}
+
+/** APIs whose reliability falls in the same 5% band count as equally reliable; the customer's speed or cost choice decides between them. */
+const RELIABILITY_BAND = 0.05;
+export const reliabilityBand = (m: Metrics) => Math.round(reliability(m) / RELIABILITY_BAND);
+
+/** Among equally reliable APIs: < 0 when `a` should be tried before `b`. */
+function preferWithinBand(
+  policy: RoutingPolicy,
+  a: { m: Metrics; cost: number | null },
+  b: { m: Metrics; cost: number | null },
+  maxCost: number,
+): number {
+  if (policy.mode === 'cost') {
+    // Unknown cost goes after any known cost.
+    if (a.cost === null || b.cost === null) return a.cost === b.cost ? a.m.latencyMs - b.m.latencyMs : a.cost === null ? 1 : -1;
+    return a.cost - b.cost || a.m.latencyMs - b.m.latencyMs;
   }
+  if (policy.mode === 'speed') return a.m.latencyMs - b.m.latencyMs;
+  // Older groups ('balanced', 'reliability'): weigh speed and cost together.
+  const value = (x: { m: Metrics; cost: number | null }) =>
+    0.6 * clamp01(1 - x.m.latencyMs / policy.latencyTargetMs) + 0.4 * (x.cost === null || maxCost <= 0 ? 0.5 : clamp01(1 - x.cost / maxCost));
+  return value(b) - value(a);
 }
 
 export class Router {
@@ -150,14 +167,15 @@ export class Router {
     const scored = await Promise.all(
       eligible.map(async (c) => {
         const m = await this.metrics.read(args.workspaceId, c.endpointId, args.op.slug, policy.latencyTargetMs);
-        return { c, s: score(policy, m, c.costMicros, maxCost) };
+        return { c, m, cost: c.costMicros, band: reliabilityBand(m) };
       }),
     );
-    scored.sort((a, b) => b.s - a.s || a.c.priority - b.c.priority);
-    // Hysteresis: keep the incumbent unless something is clearly better.
+    // Reliability first, always; then the customer's choice of speed or cost; then the configured order.
+    scored.sort((a, b) => b.band - a.band || preferWithinBand(policy, a, b, maxCost) || a.c.priority - b.c.priority);
+    // Hysteresis: keep the incumbent while it's still among the most reliable, so traffic doesn't flap.
     const incumbent = await this.deps.store.get(`pref:${args.functionId}`);
     const idx = scored.findIndex((x) => x.c.candidateId === incumbent);
-    if (idx > 0 && scored[0].s - scored[idx].s <= HYSTERESIS) scored.unshift(...scored.splice(idx, 1));
+    if (idx > 0 && scored[idx].band === scored[0].band) scored.unshift(...scored.splice(idx, 1));
     return scored.map((x) => x.c);
   }
 
@@ -260,7 +278,7 @@ export class Router {
       if (attempt.valid) {
         await this.circuit.recordSuccess(circuitScope(c));
         await this.metrics.record(args.workspaceId, c.endpointId, op.slug, { valid: true, quality: outcome.quality!, latencyMs: res.durationMs });
-        await this.deps.store.set(`pref:${args.functionId}`, c.candidateId, 3_600_000);
+        if (!args.sample) await this.deps.store.set(`pref:${args.functionId}`, c.candidateId, 3_600_000);
         return {
           status: 200,
           body: {

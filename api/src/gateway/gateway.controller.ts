@@ -133,7 +133,34 @@ export class GatewayController {
       `select id from group_functions where group_id = $1 and slug = $2 and (status = 'published' or ($3 and status = 'draft'))`,
       [auth.group.id, functionSlug, test],
     );
-    if (!fnRow) return fail([404, 'function_not_found', test ? 'No such function in this group' : 'No such published function in this group']);
+    if (!fnRow) {
+      // The caller is already authorized for this group, so listing its function names is safe and saves guesswork.
+      const available = await this.db.many(
+        `select slug from group_functions where group_id = $1 and (status = 'published' or ($2 and status = 'draft')) order by slug`,
+        [auth.group.id, test],
+      );
+      const names = available.map((f) => f.slug).join(', ');
+      if (!test) {
+        const drafts = await this.db.many(`select slug from group_functions where group_id = $1 and status = 'draft' order by slug`, [auth.group.id]);
+        if (drafts.some((d) => d.slug === functionSlug))
+          return fail([
+            404,
+            'function_not_published',
+            `"${functionSlug}" is a draft. Publish it, or send the header "X-Ark3-Test: true" to call it while testing.`,
+          ]);
+        if (!names && drafts.length)
+          return fail([
+            404,
+            'function_not_found',
+            `No published function "${functionSlug}" in this group. Draft functions (callable with "X-Ark3-Test: true"): ${drafts.map((d) => d.slug).join(', ')}`,
+          ]);
+      }
+      return fail([
+        404,
+        'function_not_found',
+        `No ${test ? '' : 'published '}function "${functionSlug}" in this group. ${names ? `Available: ${names}` : 'It has no functions yet.'}`,
+      ]);
+    }
     const fn = await this.core.loadFunction(fnRow.id, auth.key.workspace_id, test);
     if (!fn) return fail([404, 'function_not_found', 'No such published function in this group']);
 

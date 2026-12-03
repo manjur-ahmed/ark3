@@ -5,6 +5,7 @@ import { templateByKey } from '../adapters/templates';
 import { ApiError, badRequest, notFound } from '../common/http-error';
 import { connectorFor } from '../connectors/connectors';
 import { GatewayCore } from '../core/gateway-core';
+import { buildSampleRequest } from '../core/sample-call';
 import { Db } from '../db/db';
 import { getOperation, loadCatalog, OperationCatalog, OperationDefinition } from '../operations/registry';
 import { MIN_CONFIDENCE, openAiConfig, PROMPT_VERSION, proposeWithOpenAi, SampleRequest, sampleHash } from './ai-mapper';
@@ -96,7 +97,8 @@ export class OnboardingController {
           'Live calls are turned off in this environment. Paste an example response from the API’s docs instead.',
         );
       }
-      const req = this.sampleRequest(src);
+      const req = buildSampleRequest(src);
+      if (!req) throw badRequest('This API needs an example value for its path. Re-import it with a full example URL.');
       const res = await this.core.sendWithConnection(src.connection_id, req, 8000);
       await audit(this.db, s, 'endpoint.sample_call', src.id, { status: res.status || null, consented: true });
       if (res.status < 200 || res.status >= 300 || res.json === undefined) {
@@ -199,28 +201,5 @@ export class OnboardingController {
       notes,
       provenance,
     };
-  }
-
-  /** The example request from import (or the template), with the customer's key added later by the connector. */
-  private sampleRequest(src: {
-    method: 'GET' | 'POST';
-    base_url: string;
-    path: string;
-    static_headers: Record<string, string>;
-    sample_request: SampleRequest | null;
-  }): UpstreamRequest {
-    const sample = src.sample_request ?? {};
-    let path = src.path;
-    for (const [k, v] of Object.entries(sample.pathParams ?? {})) path = path.split(`{${k}}`).join(encodeURIComponent(v));
-    if (/\{[^}]*\}/.test(path)) throw badRequest('This API needs an example value for its path. Re-import it with a full example URL.');
-    const url = new URL(src.base_url);
-    url.pathname = (url.pathname.replace(/\/$/, '') + path).replace(/\/{2,}/g, '/');
-    url.search = new URLSearchParams(sample.query ?? {}).toString();
-    const req: UpstreamRequest = { method: src.method, url: url.toString(), headers: { accept: 'application/json', ...(src.static_headers ?? {}) } };
-    if (src.method === 'POST') {
-      req.headers['content-type'] = 'application/json';
-      req.body = JSON.stringify(sample.body ?? {});
-    }
-    return req;
   }
 }

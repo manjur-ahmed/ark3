@@ -93,7 +93,11 @@ export interface GroupSummary {
   source_count: number
   function_count: number
   health: Readiness
+  /** Functions are created in the background after onboarding; null for groups that never had a build. */
+  build_status: BuildStatus
 }
+
+export type BuildStatus = 'building' | 'ready' | 'failed' | null
 
 export interface Policy {
   mode: 'balanced' | 'reliability' | 'speed' | 'cost' | 'priority'
@@ -116,7 +120,22 @@ export interface FunctionHealth {
 }
 
 export interface GroupDetail {
-  group: { id: string; display_name: string; slug: string; policy: Policy; base_url: string; created_at: string }
+  group: {
+    id: string
+    display_name: string
+    slug: string
+    policy: Policy
+    base_url: string
+    created_at: string
+    build_status?: BuildStatus
+    build_error?: string | null
+    /** What the last build couldn't use (skipped links, endpoints with no example), in words for the customer. */
+    build_notes?: string[]
+    sampling_enabled: boolean
+    sampling_interval_minutes: number
+    /** Sample every function on every API (default: one function per API). */
+    sampling_all_functions: boolean
+  }
   sources: Array<{
     id: string
     enabled: boolean
@@ -130,7 +149,27 @@ export interface GroupDetail {
     connection_label: string
     connection_status: string
   }>
-  functions: Array<{ id: string; slug: string; operation: string; operation_version: string; status: string; config_version: number; candidate_count: number }>
+  functions: Array<{
+    id: string
+    slug: string
+    title: string
+    inputs: string[]
+    operation: string
+    operation_version: string
+    status: string
+    config_version: number
+    candidate_count: number
+    provider_count: number
+    /** The APIs behind it, by name. */
+    suppliers: string[]
+    /** Of this function's APIs: how many passed their latest sample test, out of how many were sampled. */
+    samples_passed: number
+    samples_run: number
+    requests_7d: number
+    successes_7d: number
+    p50_ms_7d: number | null
+    last_request_at: string | null
+  }>
   health: { readiness: Readiness; functions: Array<FunctionHealth & { id: string; slug: string }> }
 }
 
@@ -170,6 +209,7 @@ export interface TraceRow {
   recovered: boolean
   created_at: string
   group_name: string | null
+  group_slug: string | null
   function_slug: string | null
   served_by: string | null
 }
